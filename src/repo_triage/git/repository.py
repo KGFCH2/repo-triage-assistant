@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Event, Lock, Thread
 from time import monotonic
 from typing import BinaryIO
 
+from repo_triage.domain.models import DiffFileMetadata, DiffResult, DiffWarning
+from repo_triage.git.diff import (
+    DiffParseError,
+    make_untracked_file,
+    parse_name_status_z,
+    parse_unified_diff,
+)
+
 COMMAND_TIMEOUT_SECONDS = 10
 MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+DEFAULT_MAX_DIFF_FILES = 500
+DEFAULT_MAX_UNTRACKED_FILE_BYTES = 1024 * 1024
 
 
 class RepositoryError(Exception):
@@ -37,6 +48,10 @@ class GitCommandError(RepositoryError):
 
 class GitOutputLimitError(GitCommandError):
     """Raised when Git produces more combined output than allowed."""
+
+
+class GitDiffLimitError(GitOutputLimitError):
+    """Raised when a diff exceeds a file, line, or untracked-content limit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +158,294 @@ class GitRepository:
             ["rev-parse", "--show-toplevel"], cwd=resolved_path, missing_is_not_repo=True
         )
         return Path(root_output.rstrip("\r\n")).resolve()
+
+    def diff(
+        self,
+        path: Path | str = ".",
+        *,
+        staged_only: bool = False,
+        base_reference: str | None = None,
+        include_untracked: bool = False,
+        max_files: int = DEFAULT_MAX_DIFF_FILES,
+        max_untracked_file_bytes: int = DEFAULT_MAX_UNTRACKED_FILE_BYTES,
+    ) -> DiffResult:
+        """Extract a bounded read-only diff and normalize it into domain models.
+
+        The default compares the working tree (including staged content) to
+        `HEAD`. A base reference compares the merge base of that reference and
+        `HEAD` to the current tracked working tree.
+        """
+        if max_files <= 0:
+            raise ValueError("max_files must be greater than zero")
+        if max_untracked_file_bytes <= 0:
+            raise ValueError("max_untracked_file_bytes must be greater than zero")
+        if staged_only and base_reference is not None:
+            raise ValueError("staged_only cannot be combined with base_reference")
+
+        root = self.resolve_root(path)
+        if base_reference is not None:
+            commit = self._resolve_commit(root, base_reference)
+            comparison = ["--merge-base", commit]
+        else:
+            head = self._run_git_result(
+                ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"],
+                cwd=root,
+            )
+            if staged_only and head.returncode == 1:
+                comparison = ["--cached"]
+            elif head.returncode != 0:
+                if staged_only:
+                    raise self._command_error("rev-parse HEAD", head)
+                raise GitCommandError(
+                    "Cannot compare the working tree with HEAD because this repository "
+                    "has no commit yet."
+                )
+            else:
+                commit = self._validated_commit_id(head.stdout.strip())
+                comparison = ["--cached", commit] if staged_only else [commit]
+
+        common_options = ["--find-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
+        metadata = self._collect_diff_metadata(root, common_options, comparison, max_files)
+        warnings: list[DiffWarning] = []
+        if any(
+            _contains_surrogateescaped_bytes(path)
+            for file in metadata
+            for path in (file.old_path, file.new_path)
+            if path is not None
+        ):
+            warnings.append(
+                DiffWarning(
+                    None,
+                    "Git returned non-UTF-8 path bytes; their original bytes are preserved "
+                    "with surrogate escapes.",
+                )
+            )
+        patch = self._run_git(
+            ["diff", *common_options, "--patch", "--unified=3", *comparison, "--"], cwd=root
+        )
+        patch_metadata = self._collect_diff_metadata(root, common_options, comparison, max_files)
+        if patch_metadata != metadata:
+            raise GitCommandError(
+                "Repository changes while collecting the diff; retry after changes settle."
+            )
+        if _contains_surrogateescaped_bytes(patch):
+            warnings.append(
+                DiffWarning(
+                    None,
+                    "Git diff content contains non-UTF-8 bytes; their original bytes are "
+                    "preserved with surrogate escapes.",
+                )
+            )
+        try:
+            changed_files = list(
+                parse_unified_diff(
+                    patch,
+                    file_metadata=metadata,
+                    max_bytes=self._max_output_bytes,
+                    max_files=max_files,
+                )
+            )
+        except DiffParseError as error:
+            raise GitCommandError(
+                f"Git produced an unsupported or malformed diff: {error}"
+            ) from error
+
+        untracked_output = self._run_git(
+            ["ls-files", "--others", "--exclude-standard", "--full-name", "-z"], cwd=root
+        )
+        untracked_count = untracked_output.count("\0") + int(
+            bool(untracked_output) and not untracked_output.endswith("\0")
+        )
+        if include_untracked:
+            if len(changed_files) + untracked_count > max_files:
+                raise GitDiffLimitError(f"Diff file-count limit ({max_files}) exceeded.")
+            untracked_paths = tuple(path for path in untracked_output.split("\0") if path)
+            if _contains_surrogateescaped_bytes(untracked_output):
+                warnings.append(
+                    DiffWarning(
+                        None,
+                        "Git returned a non-UTF-8 untracked path; its original bytes are "
+                        "preserved with surrogate escapes.",
+                    )
+                )
+            additional_bytes = 0
+            additional_lines = 0
+            tracked_line_count = sum(
+                len(hunk.lines) for changed_file in changed_files for hunk in changed_file.hunks
+            )
+            patch_bytes = len(patch.encode("utf-8", errors="surrogateescape"))
+            for relative_path in untracked_paths:
+                remaining_bytes = self._max_output_bytes - patch_bytes - additional_bytes
+                if remaining_bytes <= 0:
+                    raise GitDiffLimitError(
+                        f"Combined diff and untracked content exceed the "
+                        f"{self._max_output_bytes}-byte limit."
+                    )
+                file_content, warning = self._read_untracked_file(
+                    root,
+                    relative_path,
+                    min(max_untracked_file_bytes, remaining_bytes),
+                )
+                if warning is not None:
+                    warnings.append(warning)
+                    continue
+                assert file_content is not None
+                additional_bytes += len(file_content)
+                if patch_bytes + additional_bytes > self._max_output_bytes:
+                    raise GitDiffLimitError(
+                        f"Combined diff and untracked content exceed the "
+                        f"{self._max_output_bytes}-byte limit."
+                    )
+                if b"\0" not in file_content:
+                    untracked_lines = file_content.count(b"\n") + int(
+                        bool(file_content) and not file_content.endswith(b"\n")
+                    )
+                    if tracked_line_count + additional_lines + untracked_lines > 200_000:
+                        raise GitDiffLimitError("Diff line limit (200000) exceeded.")
+                try:
+                    added_file, decode_warning = make_untracked_file(
+                        relative_path,
+                        file_content,
+                        max_bytes=max_untracked_file_bytes,
+                    )
+                except DiffParseError as error:
+                    raise GitDiffLimitError(str(error)) from error
+                additional_lines += sum(len(hunk.lines) for hunk in added_file.hunks)
+                changed_files.append(added_file)
+                if decode_warning:
+                    warnings.append(
+                        DiffWarning(
+                            relative_path,
+                            "Invalid UTF-8 bytes in untracked text were preserved with "
+                            "surrogate escapes and may not render as Unicode.",
+                        )
+                    )
+        elif untracked_count:
+            warnings.append(
+                DiffWarning(
+                    None,
+                    f"{untracked_count} untracked file(s) were not included; "
+                    "request include_untracked to include them.",
+                )
+            )
+
+        return DiffResult(
+            repository_root=root,
+            files=tuple(changed_files),
+            staged_only=staged_only,
+            base_reference=base_reference,
+            untracked_count=untracked_count,
+            warnings=tuple(warnings),
+        )
+
+    def _collect_diff_metadata(
+        self,
+        root: Path,
+        common_options: Sequence[str],
+        comparison: Sequence[str],
+        max_files: int,
+    ) -> tuple[DiffFileMetadata, ...]:
+        """Collect bounded file metadata for a consistency check around patch capture."""
+        name_status = self._run_git(
+            ["diff", *common_options, "--name-status", "-z", *comparison, "--"], cwd=root
+        )
+        try:
+            return parse_name_status_z(name_status, max_files=max_files).files
+        except DiffParseError as error:
+            if "file-count limit" in str(error):
+                raise GitDiffLimitError(str(error)) from error
+            raise GitCommandError(f"Could not parse Git change metadata: {error}") from error
+
+    def _resolve_commit(self, root: Path, reference: str) -> str:
+        """Resolve a user-supplied revision to a commit object ID safely."""
+        result = self._run_git_result(
+            ["rev-parse", "--verify", "--end-of-options", f"{reference}^{{commit}}"], cwd=root
+        )
+        if result.returncode != 0:
+            raise GitCommandError("The supplied base reference does not resolve to a commit.")
+        return self._validated_commit_id(result.stdout.strip())
+
+    @staticmethod
+    def _validated_commit_id(commit: str) -> str:
+        """Reject unexpected output before using a resolved Git object ID."""
+        if not commit or any(character not in "0123456789abcdefABCDEF" for character in commit):
+            raise GitCommandError("Git returned an invalid commit identifier.")
+        return commit
+
+    def _read_untracked_file(
+        self, repository_root: Path, relative_path: str, max_file_bytes: int
+    ) -> tuple[bytes | None, DiffWarning | None]:
+        """Read one untracked regular file without following an external symlink."""
+        relative = PurePosixPath(relative_path)
+        windows_relative = PureWindowsPath(relative_path)
+        if (
+            relative.is_absolute()
+            or windows_relative.is_absolute()
+            or windows_relative.drive
+            or ".." in relative.parts
+            or ".." in windows_relative.parts
+        ):
+            return None, DiffWarning(
+                relative_path, "Untracked path escapes the repository; skipped."
+            )
+        candidate = repository_root.joinpath(*relative.parts)
+        if candidate.is_symlink():
+            try:
+                target = os.readlink(candidate).encode("utf-8", errors="surrogateescape")
+            except OSError:
+                return None, DiffWarning(relative_path, "Untracked symlink could not be read.")
+            if len(target) > max_file_bytes:
+                raise GitDiffLimitError(
+                    f"Untracked file exceeds the {max_file_bytes}-byte limit: {relative_path!r}"
+                )
+            return target, None
+        try:
+            resolved_path = candidate.resolve(strict=True)
+            if not resolved_path.is_relative_to(repository_root):
+                return None, DiffWarning(
+                    relative_path, "Untracked path escapes the repository; skipped."
+                )
+            if not resolved_path.is_file():
+                return None, DiffWarning(
+                    relative_path, "Untracked path is not a regular file; skipped."
+                )
+            open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+            open_flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(resolved_path, open_flags)
+            with os.fdopen(descriptor, "rb") as file_handle:
+                opened_stat = os.fstat(file_handle.fileno())
+                verified_path = candidate.resolve(strict=True)
+                if not verified_path.is_relative_to(repository_root):
+                    return None, DiffWarning(
+                        relative_path,
+                        "Untracked path escaped the repository while opening; skipped.",
+                    )
+                verified_stat = verified_path.stat()
+                if (opened_stat.st_dev, opened_stat.st_ino) != (
+                    verified_stat.st_dev,
+                    verified_stat.st_ino,
+                ):
+                    return None, DiffWarning(
+                        relative_path, "Untracked path changed while opening; skipped."
+                    )
+                if not stat.S_ISREG(opened_stat.st_mode):
+                    return None, DiffWarning(
+                        relative_path, "Untracked path is not a regular file; skipped."
+                    )
+                if opened_stat.st_size > max_file_bytes:
+                    raise GitDiffLimitError(
+                        f"Untracked file exceeds the {max_file_bytes}-byte limit: {relative_path!r}"
+                    )
+                content = file_handle.read(max_file_bytes + 1)
+            if len(content) > max_file_bytes:
+                raise GitDiffLimitError(
+                    f"Untracked file grew beyond the {max_file_bytes}-byte limit: {relative_path!r}"
+                )
+            return content, None
+        except GitDiffLimitError:
+            raise
+        except (OSError, RuntimeError, ValueError):
+            return None, DiffWarning(relative_path, "Untracked file could not be read; skipped.")
 
     def _run_git(
         self,
@@ -312,7 +615,7 @@ class GitRepository:
         if reader_errors:
             raise GitCommandError(f"Could not read Git output: {reader_errors[0]}")
 
-        stdout = stdout_buffer.decode("utf-8", errors="replace")
+        stdout = stdout_buffer.decode("utf-8", errors="surrogateescape")
         stderr = stderr_buffer.decode("utf-8", errors="replace")
         # The parent-observed deadline wins if it expires before overflow is observed.
         if timed_out:
@@ -385,3 +688,8 @@ class GitRepository:
                 if index < len(entries):
                     index += 1
         return staged, unstaged, untracked
+
+
+def _contains_surrogateescaped_bytes(value: str) -> bool:
+    """Detect undecodable bytes preserved by the Git adapter's UTF-8 decoder."""
+    return any(0xDC80 <= ord(character) <= 0xDCFF for character in value)

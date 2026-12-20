@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 from repo_triage import __version__
 from repo_triage import cli as cli_module
 from repo_triage.cli import APP_DESCRIPTION, app
-from repo_triage.git.repository import GitRepository
+from repo_triage.git.repository import GitCommandError, GitRepository
 
 runner = CliRunner()
 
@@ -138,6 +138,22 @@ def test_inspect_invalid_directory_reports_usage_error(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "does not exist" in result.output.lower()
+
+
+def test_inspect_error_escapes_surrogateescape_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_inspection(self: GitRepository, path: Path | str = ".") -> None:
+        del self, path
+        raise GitCommandError("untrusted path bad\udcffname")
+
+    monkeypatch.setattr(GitRepository, "inspect", fail_inspection)
+
+    result = runner.invoke(app, ["repo", "inspect", "."])
+
+    assert result.exit_code == 3
+    assert "bad\\udcffname" in result.output
+    assert "\udcff" not in result.output
 
 
 def test_inspect_staged_modification(git_repository: Path) -> None:
