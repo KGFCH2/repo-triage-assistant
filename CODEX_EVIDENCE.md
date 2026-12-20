@@ -64,6 +64,55 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Technology decisions are aligned across `AGENTS.md`, `ARCHITECTURE.md`, and `pyproject.toml`.
 
+### Task 04 — Core CLI and Git repository inspection
+
+- **Lifecycle stage:** Development and testing
+- **Task description:** Implemented the initial Typer CLI and a read-only Git subprocess adapter for resolving and inspecting local working trees.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** Git subprocess safety, porcelain status parsing, and CLI edge cases warranted careful reasoning; the session did not expose a selectable effort value, so none is claimed.
+- **Changes generated:** Added `src/repo_triage/cli.py`, `src/repo_triage/git/__init__.py`, and `src/repo_triage/git/repository.py`; centralized package version in `src/repo_triage/__init__.py`; configured dynamic version and the `repo-triage` console entry point in `pyproject.toml`; added CLI and adapter coverage in `tests/test_cli.py` and `tests/test_git_repository.py`; refreshed `README.md` with supported CLI usage.
+- **Tests performed:** `python -m pip install -e ".[dev]"` succeeded. `python -m pytest -v` passed (24 tests); `python -m ruff check .` passed; `python -m ruff format --check .` passed; installed `repo-triage --help`, `--version`, and `repo inspect .` commands succeeded; `git diff --check` passed. Coverage includes paths with spaces/Unicode and an unchanged Git index after inspection. Early test runs exposed a Typer argument declaration issue and a Windows-incompatible newline filename fixture; both were corrected before the passing run.
+- **Git commit hash:** No commit
+- **Outcome:** Local repository inspection works without modifying repository contents or Git state. Indexing, diff analysis, persistence, AI, and web functionality remain unimplemented.
+
+### Task 04.1 — CLI engineering review and security audit
+
+- **Lifecycle stage:** Security review and validation
+- **Task description:** Independently reviewed subprocess safety, Git status parsing, CLI behavior, packaging, path handling, read-only behavior, and platform considerations; added targeted tests for identified gaps.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** This audit covers process boundaries, environment influence, Git porcelain semantics, and cross-platform edge cases; careful reasoning is appropriate, but no concrete effort selector was exposed.
+- **Changes generated:** README now documents install and actual commands. The adapter clears external-diff and trace environment overrides while retaining normal Git configuration, caps accepted Git output and error detail, and enforces pager/fsmonitor/optional-lock settings. Tests now cover paths containing spaces and Unicode, missing Git at the CLI, timeouts, output-limit rejection, environment overrides, rename counting, and index immutability.
+- **Tests performed:** `python -m pytest -v` passed (24 tests); `python -m ruff check .` passed; `python -m ruff format --check .` passed; `git diff --check` passed. Windows console commands for help, version, and repository inspection succeeded. Unix execution was not available in this environment.
+- **Review finding:** The 10 MiB output check happens after `subprocess.run(capture_output=True)` returns, so returned output is capped but peak memory is not strictly bounded for exceptionally large Git status output. A streaming subprocess reader would be needed for a hard memory cap and should be considered before repositories with extremely large status output are supported.
+- **Git commit hash:** No commit
+- **Outcome:** Review and targeted coverage completed. The post-capture memory limitation was carried forward to Task 04.2 for resolution.
+
+### Task 04.2 — Enforce bounded Git subprocess output
+
+- **Lifecycle stage:** Development, security hardening, and testing
+- **Task description:** Replaced post-capture output checks with bounded streaming collection for Git child processes, including safe timeout and overflow termination.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** Cross-platform pipe draining, byte accounting across stdout/stderr, process termination, and timeout cleanup require careful reasoning; the session did not expose a specific effort value.
+- **Changes generated:** Updated `src/repo_triage/git/repository.py` to use `subprocess.Popen` with argument arrays and `shell=False`, concurrently drain stdout/stderr on reader threads (needed for Windows pipe behavior), retain at most the configured combined byte limit, terminate then kill on output overflow or timeout, and decode bounded results after cleanup. Added configurable output limit and focused process tests.
+- **Tests performed:** `python -m pytest -v` passed (29 tests); `python -m ruff check .` passed; `python -m ruff format --check .` passed; `git diff --check` passed. Tests cover below-limit, exact-limit, over-limit, child termination, timeout, stderr capture, combined stream limits, and existing repository inspection cases. Validation ran on Windows.
+- **Git commit hash:** No commit
+- **Outcome:** Peak retained stdout/stderr data is bounded to the configured combined limit plus fixed-size reader chunks; the child is terminated when excess output is observed. CLI behavior and repository inspection tests remain passing.
+
+### Task 04.2 review — Concurrent pipe collection
+
+- **Lifecycle stage:** Security review and regression validation
+- **Task description:** Re-reviewed reader synchronization, shared byte accounting, Windows termination and pipe closure, thread joins, timeout/overflow ordering, and stream-close deadlock behavior.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** The review concerns concurrency and process cleanup across Windows pipe semantics; the session did not expose a selectable effort setting.
+- **Changes generated:** Named stdout/stderr reader threads for diagnosability and added assertions that both reader threads stop after output-limit and timeout termination. Documented timeout precedence when its deadline is observed before overflow.
+- **Tests performed:** `python -m pytest -v` passed (29 tests); `python -m ruff check .` passed; `python -m ruff format --check .` passed; `git diff --check` passed.
+- **Git commit hash:** No commit
+- **Outcome:** Shared locking ensures total retained stdout/stderr buffers never exceed the configured byte budget. Each reader holds only one fixed-size chunk while draining; excess bytes are discarded and trigger termination. No race, deadlock, or cleanup issue was reproduced.
+
 ## Entry template
 
 ### Task <number> — <short name>

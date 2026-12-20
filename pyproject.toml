@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "repo-triage-assistant"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A local-first assistant for repository triage and pull request preparation"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,6 +13,9 @@ authors = [{ name = "Repo Triage Assistant contributors" }]
 dependencies = [
     "typer>=0.12",
 ]
+
+[project.scripts]
+repo-triage = "repo_triage.cli:app"
 
 [project.optional-dependencies]
 dev = [
@@ -25,6 +28,9 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "repo_triage.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

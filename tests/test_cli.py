@@ -1,0 +1,224 @@
+"""Tests for the repository inspection CLI."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from repo_triage import __version__
+from repo_triage import cli as cli_module
+from repo_triage.cli import APP_DESCRIPTION, app
+from repo_triage.git.repository import GitRepository
+
+runner = CliRunner()
+
+
+def _git(repository: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repository), *arguments],
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        timeout=10,
+    )
+    return result.stdout
+
+
+@pytest.fixture
+def git_repository(tmp_path: Path) -> Path:
+    """Create an isolated repository with one initial commit."""
+    repository = tmp_path / "sample repository"
+    repository.mkdir()
+    subprocess.run(
+        ["git", "init", "--quiet", str(repository)],
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        timeout=10,
+    )
+    _git(repository, "config", "user.name", "Test User")
+    _git(repository, "config", "user.email", "test@example.invalid")
+    (repository / "README.md").write_text("initial\n", encoding="utf-8")
+    _git(repository, "add", "README.md")
+    _git(repository, "commit", "--quiet", "-m", "initial commit")
+    return repository
+
+
+def test_help_shows_description_commands_and_examples() -> None:
+    result = runner.invoke(app, ["--help"])
+
+    assert result.exit_code == 0
+    assert APP_DESCRIPTION in result.output
+    assert "repo" in result.output
+    assert "repo-triage repo inspect" in result.output
+
+
+def test_version_shows_installed_package_version() -> None:
+    result = runner.invoke(app, ["--version"])
+
+    assert result.exit_code == 0
+    assert result.output.strip() == f"repo-triage {__version__}"
+
+
+def test_inspect_clean_repository(git_repository: Path) -> None:
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+    expected_branch = _git(git_repository, "branch", "--show-current").strip()
+    expected_head = _git(git_repository, "rev-parse", "--short", "HEAD").strip()
+
+    assert result.exit_code == 0
+    assert f"Repository root: {git_repository}" in result.output
+    assert "Repository name: sample repository" in result.output
+    assert f"Current branch: {expected_branch}" in result.output
+    assert f"HEAD commit: {expected_head}" in result.output
+    assert "Working-tree state: clean" in result.output
+    assert "Staged changes: 0" in result.output
+    assert "Unstaged changes: 0" in result.output
+    assert "Untracked files: 0" in result.output
+
+
+def test_inspect_defaults_to_current_directory(
+    git_repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(git_repository)
+
+    result = runner.invoke(app, ["repo", "inspect"])
+
+    assert result.exit_code == 0
+    assert f"Repository root: {git_repository}" in result.output
+
+
+def test_inspect_from_nested_directory_resolves_repository_root(
+    git_repository: Path,
+) -> None:
+    nested_path = git_repository / "nested" / "directory"
+    nested_path.mkdir(parents=True)
+
+    result = runner.invoke(app, ["repo", "inspect", str(nested_path)])
+
+    assert result.exit_code == 0
+    assert f"Repository root: {git_repository}" in result.output
+
+
+def test_inspect_non_git_directory(git_repository: Path, tmp_path: Path) -> None:
+    non_repository = tmp_path / "not-a-repository"
+    non_repository.mkdir()
+
+    result = runner.invoke(app, ["repo", "inspect", str(non_repository)])
+
+    assert result.exit_code == 3
+    assert "Not inside a Git working tree" in result.output
+
+
+def test_inspect_missing_git_executable_has_actionable_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cli_module,
+        "GitRepository",
+        lambda: GitRepository(git_executable="missing-git-for-cli-test"),
+    )
+
+    result = runner.invoke(app, ["repo", "inspect", str(tmp_path)])
+
+    assert result.exit_code == 3
+    assert "Git executable was not found" in result.output
+
+
+def test_inspect_invalid_directory_reports_usage_error(tmp_path: Path) -> None:
+    missing_path = tmp_path / "missing"
+
+    result = runner.invoke(app, ["repo", "inspect", str(missing_path)])
+
+    assert result.exit_code == 2
+    assert "does not exist" in result.output.lower()
+
+
+def test_inspect_staged_modification(git_repository: Path) -> None:
+    (git_repository / "README.md").write_text("staged change\n", encoding="utf-8")
+    _git(git_repository, "add", "README.md")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Working-tree state: staged changes" in result.output
+    assert "Staged changes: 1" in result.output
+    assert "Unstaged changes: 0" in result.output
+
+
+def test_inspect_unstaged_modification(git_repository: Path) -> None:
+    (git_repository / "README.md").write_text("unstaged change\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Working-tree state: unstaged changes" in result.output
+    assert "Staged changes: 0" in result.output
+    assert "Unstaged changes: 1" in result.output
+
+
+def test_inspect_untracked_files(git_repository: Path) -> None:
+    new_file = git_repository / "nested" / "new file ü.txt"
+    new_file.parent.mkdir()
+    new_file.write_text("untracked\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Working-tree state: untracked files" in result.output
+    assert "Untracked files: 1" in result.output
+
+
+def test_inspect_counts_staged_and_unstaged_changes(git_repository: Path) -> None:
+    readme = git_repository / "README.md"
+    readme.write_text("staged content\n", encoding="utf-8")
+    _git(git_repository, "add", "README.md")
+    readme.write_text("unstaged content\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Working-tree state: staged and unstaged changes" in result.output
+    assert "Staged changes: 1" in result.output
+    assert "Unstaged changes: 1" in result.output
+
+
+def test_inspect_detached_head(git_repository: Path) -> None:
+    _git(git_repository, "checkout", "--quiet", "--detach", "HEAD")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Current branch: Detached HEAD" in result.output
+
+
+def test_inspect_counts_staged_rename_as_one_change(git_repository: Path) -> None:
+    _git(git_repository, "mv", "README.md", "RENAMED.md")
+
+    result = runner.invoke(app, ["repo", "inspect", str(git_repository)])
+
+    assert result.exit_code == 0
+    assert "Staged changes: 1" in result.output
+
+
+def test_inspect_repository_without_commits(tmp_path: Path) -> None:
+    repository = tmp_path / "empty-repository"
+    repository.mkdir()
+    subprocess.run(
+        ["git", "init", "--quiet", str(repository)],
+        capture_output=True,
+        check=True,
+        shell=False,
+        timeout=10,
+    )
+
+    result = runner.invoke(app, ["repo", "inspect", str(repository)])
+
+    assert result.exit_code == 0
+    assert "HEAD commit: No commits yet" in result.output
