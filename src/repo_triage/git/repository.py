@@ -87,20 +87,7 @@ class GitRepository:
 
     def inspect(self, path: Path | str = ".") -> RepositoryInspection:
         """Inspect the repository containing *path*."""
-        requested_path = Path(path).expanduser()
-        try:
-            resolved_path = requested_path.resolve(strict=True)
-        except (OSError, RuntimeError, ValueError) as exc:
-            raise InvalidRepositoryPathError(
-                f"Path does not exist or cannot be resolved: {requested_path}"
-            ) from exc
-        if not resolved_path.is_dir():
-            raise InvalidRepositoryPathError(f"Path is not a directory: {resolved_path}")
-
-        root_output = self._run_git(
-            ["rev-parse", "--show-toplevel"], cwd=resolved_path, missing_is_not_repo=True
-        )
-        root = Path(root_output.rstrip("\r\n")).resolve()
+        root = self.resolve_root(path)
 
         branch_result = self._run_git_result(
             ["symbolic-ref", "--quiet", "--short", "HEAD"], cwd=root
@@ -139,6 +126,23 @@ class GitRepository:
             unstaged_changes=unstaged,
             untracked_files=untracked,
         )
+
+    def resolve_root(self, path: Path | str = ".") -> Path:
+        """Resolve a path to its containing Git working-tree root."""
+        requested_path = Path(path).expanduser()
+        try:
+            resolved_path = requested_path.resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise InvalidRepositoryPathError(
+                f"Path does not exist or cannot be resolved: {requested_path}"
+            ) from exc
+        if not resolved_path.is_dir():
+            raise InvalidRepositoryPathError(f"Path is not a directory: {resolved_path}")
+
+        root_output = self._run_git(
+            ["rev-parse", "--show-toplevel"], cwd=resolved_path, missing_is_not_repo=True
+        )
+        return Path(root_output.rstrip("\r\n")).resolve()
 
     def _run_git(
         self,

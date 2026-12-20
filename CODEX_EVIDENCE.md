@@ -113,6 +113,32 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Shared locking ensures total retained stdout/stderr buffers never exceed the configured byte budget. Each reader holds only one fixed-size chunk while draining; excess bytes are discarded and trigger termination. No race, deadlock, or cleanup issue was reproduced.
 
+### Task 05.1 - Repository guideline discovery and parsing
+
+- **Lifecycle stage:** Development, security review, and validation
+- **Task description:** Added bounded local discovery of supported repository guidelines and configuration files, source-aware Markdown parsing, inert metadata extraction for supported configuration formats, and in-memory orchestration.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** Symlink containment, deterministic bounded scanning, Markdown section ranges, and safely treating configuration as data require careful reasoning; the session did not expose a selectable effort value.
+- **Changes generated:** Added `src/repo_triage/guidance/{__init__.py,models.py,discovery.py,parser.py,indexer.py}` and `tests/test_guidance.py`. Added `GitRepository.resolve_root()` and reused it in inspection so guidance discovery shares repository-root resolution without duplicating Git logic. Discovery skips common generated directories, reads only bounded UTF-8 files, detects duplicate targets, and reports recoverable warnings. Parsing retains paths, headings, hierarchy, file format, and 1-based line spans.
+- **Engineering decisions and limitations:** Markdown, TOML, JSON, and ESLint JSON are parsed as data. ESLint YAML and JavaScript/TypeScript config files are discovered and reported as inventoried but uninterpreted; no project configuration or scripts are executed. The initial indexer builds an in-memory snapshot only; SQLite caching, AI, and diff analysis remain out of scope. Symlink escape regression tests were skipped because this Windows environment does not grant symlink creation privileges; the implementation checks resolved file targets and does not traverse symlink directories.
+- **Tests performed:** `python -m pytest -v` passed (48 passed, 2 skipped; symlink creation unavailable). `python -m ruff check .` passed. `python -m ruff format --check .` passed. `git diff --check` passed. Tests use temporary Git repositories and include standard/nested discovery, ignored directories, file/count limits, invalid UTF-8, unreadable files, Markdown hierarchy and ranges, config metadata, malformed/unsupported formats, and in-memory orchestration.
+- **Git commit hash:** No commit
+- **Outcome:** Local guideline discovery and source-aware parsing are implemented without new dependencies or persistent writes. Symlink-target behavior is covered in code but its positive escape tests could not execute under the current Windows privilege restrictions.
+
+### Task 05.1 review - Guideline discovery and parser security
+
+- **Lifecycle stage:** Engineering review, security validation, and regression testing
+- **Task description:** Reviewed nested `AGENTS.md` discovery, symlink containment, Markdown provenance, bounds, deterministic ordering, duplicate handling, error recovery, and non-execution of configuration files.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** This review checks filesystem boundary behavior and parser edge cases; the session did not expose a selectable effort value.
+- **Changes generated:** Added platform-independent mocked tests for external file and directory symlink targets, duplicate resolved targets, stable ordering, and exact file-count/file-size limits. Added a recoverable warning for parser recursion errors rather than allowing deeply nested input to escape the parser.
+- **Review findings:** Nested `AGENTS.md` files are discovered under traversed directories; ignored build/cache directories are pruned. File symlinks are resolved and checked against the repository root before reading; symlink directories are pruned before traversal. Resolved-target deduplication prevents reading aliases twice. Markdown ranges are 1-based and end before the next peer/ancestor heading; child sections retain their full hierarchy. TOML/JSON are parsed as inert data, and JavaScript/TypeScript and YAML ESLint configurations are not interpreted or executed.
+- **Tests performed:** `python -m pytest -v` passed (54 passed, 2 skipped). The two native symlink tests still skip because Windows returned WinError 1314 when creating links; the new mocked escape tests passed on Windows and directly verified both file and directory containment behavior. `python -m ruff check .`, `python -m ruff format --check .`, and `git diff --check` passed.
+- **Git commit hash:** No commit
+- **Outcome:** Review issues were addressed with regression coverage. No SQLite, AI, diff, or other application functionality was added.
+
 ## Entry template
 
 ### Task <number> — <short name>
