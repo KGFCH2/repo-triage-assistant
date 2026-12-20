@@ -153,10 +153,11 @@ AI findings are distinct from deterministic findings and can never erase, downgr
 
 ## Technical choices and open questions
 
-- Python package under `src/`, type hints throughout, PEP 8, and a small number of runtime dependencies.
-- For the MVP, use `argparse`, `sqlite3`, and `unittest` from the standard library; use a build backend such as setuptools for installation. Add a third-party CLI or test dependency only if a concrete limitation justifies it. Declare a Python baseline (recommend 3.11+) and supported Git versions before coding.
-- Prefer Git CLI over a Python Git library for compatibility and faithful repository semantics; isolate it behind the adapter and test installed Git behavior.
-- SQLite is sufficient for a single-user local cache. Avoid ORM until query complexity demonstrates a need.
+- Python 3.11+ with the `src/` package layout, type hints, and PEP 8 style.
+- Typer provides the CLI; pytest provides tests; Ruff handles linting and formatting. These tools are declared in `pyproject.toml` and documented in `AGENTS.md`.
+- SQLite via Python's `sqlite3` module provides local persistence. Use explicit migrations and parameterized SQL; avoid an ORM unless query complexity demonstrates a need.
+- Invoke the installed Git CLI through a narrow subprocess adapter. Keep calls read-only, bounded, and isolated from domain logic; GitPython is not part of the approved stack.
+- Use setuptools as the package build backend and keep runtime dependencies limited to Typer and the Python standard library.
 - Keep web UI and live GitHub support outside the first core milestone.
 - Resolve supported guidance files and precedence before implementation; likely candidates include common repository instruction/PR template files, but the tool must not claim universal coverage.
-- Choose the supported Python baseline, packaging/test/lint tools, and local model integration after repository-owner review.
+- Supported Git versions and local model integration remain future decisions; AI is optional and is not required by the MVP.

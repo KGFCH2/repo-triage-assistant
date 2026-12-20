@@ -40,6 +40,30 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Foundation scaffold created; no application behavior implemented.
 
+### Task 03.1 — Foundation validation and environment setup
+
+- **Lifecycle stage:** Development setup and validation
+- **Task description:** Installed the project editable with its configured development extras, added a package import smoke test, and validated formatting, linting, tests, imports, package metadata, and repository diff state.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** No selectable or reported effort value was exposed in the session; none is inferred.
+- **Changes generated:** Added `tests/test_package.py`; configured pytest to import from `src`; Ruff-formatted `src/repo_triage/__init__.py`; installed the project and development extras into the workspace `.venv` in editable mode.
+- **Tests performed:** `ruff check .` passed; `ruff format --check .` passed after formatting; `pytest` passed (1 test); editable package import and `pip show` passed; `git diff --check` passed. Initial default isolated installation could not resolve the package index in the sandbox; installation succeeded after authorized network access with build isolation disabled and the workspace as the temporary directory.
+- **Git commit hash:** No commit
+- **Outcome:** Local editable installation and requested validation completed. No application functionality was implemented.
+
+### Task 03.2 — Final architecture consistency check
+
+- **Lifecycle stage:** Design review and validation
+- **Task description:** Aligned the architecture's technical choices with the approved Python, Typer, pytest, Ruff, SQLite, and Git CLI stack; checked the earlier foundation validation record for accuracy.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** No selectable or reported effort value was exposed in the session; none is inferred.
+- **Changes generated:** Updated the technical choices section of `ARCHITECTURE.md` and added this evidence entry. No dependencies or application behavior changed.
+- **Tests performed:** `python -m pytest` passed (1 test); `python -m ruff check .` passed; `python -m ruff format --check .` passed; `git diff --check` passed.
+- **Git commit hash:** No commit
+- **Outcome:** Technology decisions are aligned across `AGENTS.md`, `ARCHITECTURE.md`, and `pyproject.toml`.
+
 ## Entry template
 
 ### Task <number> — <short name>
