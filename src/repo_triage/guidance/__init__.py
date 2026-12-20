@@ -1,4 +1,4 @@
-"""Repository guideline discovery and source-aware parsing."""
+"""Repository guideline discovery, parsing, and local indexing."""
 
 from repo_triage.guidance.discovery import discover_guidelines
 from repo_triage.guidance.indexer import build_guideline_snapshot

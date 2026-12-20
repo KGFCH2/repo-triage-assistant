@@ -139,6 +139,36 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Review issues were addressed with regression coverage. No SQLite, AI, diff, or other application functionality was added.
 
+### Task 05.2 - SQLite guideline indexing and cache
+
+- **Lifecycle stage:** Development, integration testing, and local CLI validation
+- **Task description:** Implemented a user-local SQLite cache for discovered repository guidance, incremental SHA-256 indexing, change status, indexed section display, and CLI commands.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** This task combines persistence schema design, transaction safety, incremental invalidation, CLI behavior, and local data privacy; the session did not expose a selectable effort value.
+- **Changes generated:** Added `src/repo_triage/storage/{__init__.py,database.py,repositories.py}` with schema migration 1, foreign keys, WAL mode where available, bounded SQLite busy wait, corruption errors, and parameterized queries. Expanded `guidance.indexer` to hash documents, skip parsing unchanged content, persist changed/new files, remove deleted documents and sections, provide status counts, and retain the existing in-memory snapshot API. Added `guidance index`, `guidance show`, and `guidance status` with optional `--database` and `--force`; updated README usage and added `tests/test_storage.py` plus CLI coverage.
+- **Engineering decisions:** Database defaults to a per-user platform data directory outside the checkout. It stores repository metadata, file hashes/format/size and parser version, and parsed section content/provenance; it does not duplicate raw source files or retain parser metadata that is not needed for display. New/changed/deleted document updates and section replacement share one transaction. Status discovers and hashes current files but does not parse them. An incomplete scan caused by the file-count cap or directory scan errors does not delete cached files that may simply have been omitted.
+- **Tests performed:** `python -m pytest -v` passed (68 passed, 2 skipped; pre-existing native symlink creation cases skipped because Windows denied symlink creation). `python -m ruff check .`, `python -m ruff format --check .`, and `git diff --check` passed. Installed CLI smoke test passed for `--version`, `guidance index`, `guidance show`, `guidance status`, and `repo inspect` using a disposable temporary Git repository and database. Editable installation succeeded with `python -m pip install --no-build-isolation -e ".[dev]"`. The normal build-isolated install attempt could not resolve PyPI because network access is unavailable in this environment.
+- **Coverage:** Schema and foreign keys; initial and repeated indexing; proving unchanged files are not reparsed; modifications/additions/deletions; stale section removal; incomplete scan retention; transaction rollback; multiple repositories; database reopen persistence; missing-index and corruption errors; CLI output and repository error handling.
+- **Limitations:** Only schema version 1 exists so far; future schema changes need a new migration. `guidance show` displays the last stored snapshot and does not refresh it; use `guidance status` to find pending changes and `guidance index` to refresh. ESLint YAML and JavaScript/TypeScript configuration remains inventoried but uninterpreted as established in Task 05.1.
+- **Git commit hash:** No commit
+- **Outcome:** Local persistent indexing works without additional runtime dependencies or network access. No AI, diff analysis, PR drafting, or web functionality was added.
+
+### Task 05.2.1 - SQLite, installation, and Git synchronization review
+
+- **Lifecycle stage:** Engineering review, operational validation, and release-readiness check
+- **Task description:** Audited SQLite integrity and concurrency behavior, installation metadata, and local Git ancestry before any commit.
+- **Model used:** GPT-6 (as identified by the session)
+- **Reasoning effort used:** Not exposed to the agent
+- **Reason for selecting that effort:** The review checks transactional persistence, package build isolation, and Git history integrity; the session did not expose a selectable effort value.
+- **Changes generated:** Added a concurrent initial-index regression test covering two repositories creating/updating one SQLite database simultaneously.
+- **SQLite findings:** Foreign keys are enabled on every connection; document deletion cascades to sections. Schema version 1 is applied transactionally and newer versions fail with an upgrade message. Index updates use `BEGIN IMMEDIATE`, commit as one unit, and roll back on insertion failure. The database uses WAL when available and a five-second SQLite busy timeout; concurrent writers serialize and the new regression test passes. SHA-256 comparison skips unchanged parsing. Database errors are surfaced without deleting or silently recreating corrupt data. Multiple canonical repository roots remain isolated by unique repository keys.
+- **Installation findings:** `pyproject.toml` declares the required setuptools build backend (`setuptools>=77`), project metadata, dynamic package version, `repo-triage = repo_triage.cli:app`, Typer runtime dependency, and pytest/Ruff development-only dependencies. SQLite uses the standard library; no GitPython or other unnecessary runtime dependency is declared. The normal isolated editable-install attempt failed because build isolation could not resolve PyPI's setuptools while network name resolution was unavailable. Installation then succeeded with the already-installed setuptools using `python -m pip install --no-build-isolation -e ".[dev]"`; this is an environment/network issue, not a package metadata or entry-point failure. `pip check` reported an unrelated pre-existing environment conflict: installed `google-genai` requires `pydantic>=2.12.5,<3`, while this environment has pydantic 2.10.3.
+- **Git history findings:** `main` tracks `origin/main`; both point to `d6fea71` (`feat: add repository guideline discovery and parsing`). The requested full commit `d6fea712ef248104c00e8c7f9961c60af6b08fed` exists, and `git merge-base --is-ancestor ... HEAD` exited 0. `origin` points to the requested GitHub repository. No fetch was performed, so this confirms the local tracking ref/history, not whether GitHub received newer commits after the last local fetch. The working tree contains uncommitted Task 05.2 changes; no history repair is needed.
+- **Tests performed:** `python -m pytest -v` passed (69 passed, 2 skipped; native Windows symlink tests remain skipped due to WinError 1314). `python -m ruff check .`, `python -m ruff format --check .`, and `git diff --check` passed. The storage-only suite passed (12 tests), including concurrent indexing, rollback, cascade deletion, corruption, and persistence after reopening.
+- **Git commit hash:** No commit
+- **Outcome:** SQLite behavior and local ancestry are consistent with the approved design. No commit, push, fetch, force-push, Git reinitialization, or history rewrite was performed.
+
 ## Entry template
 
 ### Task <number> — <short name>

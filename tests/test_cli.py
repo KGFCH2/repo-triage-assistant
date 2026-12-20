@@ -222,3 +222,46 @@ def test_inspect_repository_without_commits(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "HEAD commit: No commits yet" in result.output
+
+
+def test_guidance_index_show_and_status_commands(git_repository: Path, tmp_path: Path) -> None:
+    (git_repository / "AGENTS.md").write_text("# Review\nKeep changes small.\n", encoding="utf-8")
+    database = tmp_path / "guidance.sqlite3"
+    database_option = ["--database", str(database)]
+
+    initial_status = runner.invoke(
+        app, ["guidance", "status", str(git_repository), *database_option]
+    )
+    indexed = runner.invoke(app, ["guidance", "index", str(git_repository), *database_option])
+    shown = runner.invoke(app, ["guidance", "show", str(git_repository), *database_option])
+    current_status = runner.invoke(
+        app, ["guidance", "status", str(git_repository), *database_option]
+    )
+
+    assert initial_status.exit_code == 0
+    assert "Pending changes: 2" in initial_status.output
+    assert indexed.exit_code == 0
+    assert "New files indexed: 2" in indexed.output
+    assert shown.exit_code == 0
+    assert "AGENTS.md" in shown.output
+    assert "Keep changes small." in shown.output
+    assert current_status.exit_code == 0
+    assert "Indexed files: 2" in current_status.output
+    assert "Pending changes: 0" in current_status.output
+
+
+def test_guidance_show_reports_missing_index(git_repository: Path, tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["guidance", "show", str(git_repository), "--database", str(tmp_path / "missing.db")],
+    )
+
+    assert result.exit_code == 4
+    assert "No guidance index exists" in result.output
+
+
+def test_guidance_command_rejects_non_repository(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["guidance", "index", str(tmp_path)])
+
+    assert result.exit_code == 3
+    assert "Not inside a Git working tree" in result.output
