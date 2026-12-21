@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -439,18 +440,24 @@ def _affected_files(text: str) -> tuple[tuple[str, ...], bool]:
     candidates = {
         path
         for path in _FILE_PATH.findall(_CODE_SPAN.sub(" ", without_urls))
-        if PurePosixPath(path.replace("\\", "/")).suffix.casefold().lstrip(".") in _FILE_EXTENSIONS
+        if PurePosixPath(_normalize_reference_separators(path)).suffix.casefold().lstrip(".")
+        in _FILE_EXTENSIONS
     }
     for code_span in _CODE_SPAN.findall(without_urls):
-        candidate = code_span.strip().replace("\\", "/")
+        candidate = _normalize_reference_separators(code_span.strip())
         suffix = PurePosixPath(candidate).suffix.casefold().lstrip(".")
         if "\n" not in candidate and ("/" in candidate or suffix in _FILE_EXTENSIONS):
             candidates.add(candidate)
     normalized = sorted(
-        (candidate.replace("\\", "/").removeprefix("./") for candidate in candidates),
+        (_normalize_reference_separators(candidate).removeprefix("./") for candidate in candidates),
         key=lambda value: (value.casefold(), value),
     )
     return tuple(normalized[:MAX_EXTRACTED_REFERENCES]), len(normalized) > MAX_EXTRACTED_REFERENCES
+
+
+def _normalize_reference_separators(path: str) -> str:
+    """Treat backslashes as path separators only on Windows hosts."""
+    return path.replace("\\", "/") if os.name == "nt" else path
 
 
 def _affected_modules(text: str, files: tuple[str, ...]) -> tuple[tuple[str, ...], bool]:

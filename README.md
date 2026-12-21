@@ -82,3 +82,33 @@ repo-triage diff analyze . --database ./local-guidance.sqlite3
 ```
 
 The review reports trailing whitespace and likely conflict markers on added lines, changed source files without a path-matched changed test, diffs over 500 changed lines, per-file changes over 200 lines, applicable indexed instruction sections, and broad path spread (at least 12 changed files across at least 4 product-level directories). Conflict detection tracks nested marker blocks and skips recognizable Markdown fences, common block comments, and multiline strings; because it does not parse every language, ambiguous literal marker lines outside those contexts may still be reported. Python test matching supports common `test_*.py`, `*_test.py`, mirrored `tests/` paths, nested test directories, and `unit`/`integration` suite groups under common `src/`, `app/`, and `lib/` source roots. Findings are deterministic and ordered by severity, path, line, and rule ID. Guidance is matched by repository-wide scope or the directory scope of nested `AGENTS.md` files, including both paths for renames; matching surfaces references and does not claim that free-form instructions were violated. The test and scope checks are diff-local heuristics, not coverage analysis or issue-scope inference. Broad path spread is informational and does not claim that work is unrelated or out of scope. The command does not run tests, inspect unchanged source contents, call AI, or make repository changes. Index guidance first with `repo-triage guidance index PATH`; stale or missing indexes are reported as warnings.
+
+## Issue-to-diff matching
+
+The issue parser can be combined with the local Git diff model to surface possible path gaps, changed paths that may be unrelated, and issue requirements that still need review:
+
+```python
+from repo_triage.analysis.issue import understand_issue
+from repo_triage.analysis.issue_diff import match_issue_to_diff
+from repo_triage.domain.models import IssueDescription
+from repo_triage.git.repository import GitRepository
+
+issue = understand_issue(
+    IssueDescription(
+        title="Cache invalidation fails",
+        body=(
+            "## Problem statement\nStale cache entries remain.\n"
+            "## Expected behavior\nCache invalidation removes stale entries.\n"
+            "## Potentially affected files\n- src/cache/invalidation.py\n"
+        ),
+    )
+)
+diff = GitRepository().diff(".", include_untracked=True)
+report = match_issue_to_diff(issue, diff)
+for finding in report.findings:
+    print(finding.finding_id, finding.severity, finding.message)
+```
+
+Matching uses exact, case-sensitive repository-relative path hints and conservative token overlap against changed paths. It reports a missing/deleted referenced path as a warning; possible unrelated paths and requirements with path overlap are informational, while requirements without path evidence are warnings. Every requirement remains unverified: path names cannot establish that behavior was implemented. Unsafe absolute or traversal paths are ignored with warnings. Renames use both old and new paths and are represented once. This pure offline heuristic does not read repository files, inspect changed code, determine semantic completion, or prove that a change is unrelated.
+
+Git diff paths retain their exact spelling, including literal backslashes, so distinct POSIX paths are not merged. Issue references use native Windows backslash separators on Windows; POSIX backslashes remain literal. Generic tokens such as `user`, `users`, and `data` are excluded from keyword evidence. Token overlap remains a low-confidence relevance hint and never indicates requirement completion.

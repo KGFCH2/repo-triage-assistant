@@ -20,6 +20,10 @@ IssueWarningCode: TypeAlias = Literal[
     "unrecognized_section",
     "unlabeled_content",
 ]
+IssueDiffCategory: TypeAlias = Literal[
+    "expected_path_missing", "potentially_unrelated", "requirement_unverified"
+]
+IssueDiffSeverity: TypeAlias = Literal["warning", "info"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,3 +154,27 @@ class IssueUnderstanding:
     potentially_affected_files: tuple[str, ...]
     potentially_affected_modules: tuple[str, ...]
     warnings: tuple[IssueWarning, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class IssueDiffFinding:
+    """Explainable, non-conclusive comparison of issue intent and a Git diff."""
+
+    finding_id: str
+    category: IssueDiffCategory
+    severity: IssueDiffSeverity
+    message: str
+    requirement: str | None
+    issue_path: str | None
+    changed_path: str | None
+    change_type: DiffChangeType | None
+    evidence: str
+    explanation: str
+
+
+@dataclass(frozen=True, slots=True)
+class IssueDiffReport:
+    """Stable issue-to-diff findings and input warnings."""
+
+    findings: tuple[IssueDiffFinding, ...]
+    warnings: tuple[str, ...]

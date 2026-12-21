@@ -321,6 +321,23 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Implemented a typed, bounded, deterministic issue parser with ambiguity warnings and no external service dependency. No commit or push was made.
 
+### Task 06.4 — Issue-to-diff matching
+
+- **Lifecycle stage:** Design implementation, deterministic analysis, regression testing, documentation, and final review
+- **Task description:** Added a pure offline matcher that compares the parsed `IssueUnderstanding` model with normalized `DiffResult` paths and returns structured, explainable findings.
+- **Model used:** GPT-6 (session model identification)
+- **Reasoning effort used:** Not exposed
+- **Reason for selecting that effort:** The task required path-security reasoning, conservative matching thresholds, deterministic identifiers, and regression review; a selectable effort value was not exposed.
+- **Changes generated:** Added `src/repo_triage/analysis/issue_diff.py` and `tests/test_issue_diff.py`; adjusted platform-sensitive path-reference extraction in `src/repo_triage/analysis/issue.py`; added issue-diff finding/report types in `src/repo_triage/domain/models.py`; exported `match_issue_to_diff` from `src/repo_triage/analysis/__init__.py`; documented the API and limitations in `README.md`.
+- **Implementation decisions:** The matcher keeps Git path spellings intact and performs exact, case-sensitive matching against old/new rename paths. Issue-side backslashes are separators on Windows and remain literal on POSIX; absolute, drive-qualified, NUL-containing, and traversal references are rejected. A diff record with an unsafe rename endpoint is ignored as a whole. Keyword evidence tokenizes snake_case paths, filters common words including `user`, `users`, and `data`, and requires at least two tokens plus a 40% requirement-token ratio. Potentially unrelated detection uses a two-token minimum and Jaccard overlap below 40%. Findings are sorted and deduplicated by stable SHA-256-derived IDs. Path overlap can only produce a low-confidence relevance hint; every requirement remains explicitly unverified. Missing/deleted expected paths are warnings, unsupported requirement evidence is a warning, and possible unrelated paths or relevant-but-unverified requirements are informational.
+- **Audit corrections:** Git paths were previously normalized by replacing every backslash with `/`, conflating distinct POSIX filenames. Git paths now retain their spelling; issue references normalize backslashes only on Windows, and issue parsing preserves them on POSIX. Generic `user`, `users`, and `data` tokens are now filtered so common-word overlap cannot create relevance evidence or suppress unrelated-path findings. All token evidence remains explicitly low-confidence and never marks requirements complete.
+- **Tests performed:** Focused `python -m pytest tests/test_issue_diff.py tests/test_issue.py -q` passed (37 passed). Final full `python -m pytest -v` passed (172 passed, 2 skipped in 99.89 seconds). `ruff check .` passed; `ruff format --check .` passed (36 files already formatted); `git diff --check` passed.
+- **Skipped tests:** Two existing guidance symlink tests were skipped because Windows symlink creation failed with WinError 1314 in the environment. Their mocked platform-independent symlink security tests passed in the same full suite.
+- **Independent review:** The audit confirmed the path separator aliasing and generic-token relevance issues; both were fixed with regression tests. Rechecked unsafe old/new rename handling, case-sensitive matching, deterministic sorting and IDs, duplicate suppression, empty/incomplete inputs, and non-conclusive requirement messages.
+- **Limitations:** Matching is lexical and path-only. It does not inspect diff hunks or unchanged source, establish semantic relevance or completion, infer that a missing path is a defect, or prove a changed file is unrelated. The 40% thresholds are deterministic heuristics and can miss unusual naming conventions. There is no CLI command for issue matching in this task.
+- **Git commit hash:** No commit
+- **Outcome:** Implemented and validated the deterministic issue-to-diff matching API. No Git staging, commit, or push was performed.
+
 ## Entry template
 
 ### Task <number> — <short name>
