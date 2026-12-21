@@ -18,6 +18,7 @@ repo-triage repo inspect PATH
 repo-triage guidance index PATH
 repo-triage guidance show PATH
 repo-triage guidance status PATH
+repo-triage diff analyze PATH [--staged] [--base REF] [--include-untracked]
 ```
 
 Inspection reports the repository root and name, current branch or detached HEAD, short commit hash, and staged, unstaged, and untracked change counts. When `PATH` is nested in a working tree, the command resolves and reports the repository root.
@@ -43,3 +44,41 @@ for changed_file in diff.files:
 The result preserves old/new paths, rename and binary status, and line-level additions, deletions, and context with old/new line numbers. Extraction uses the existing timeout and subprocess byte limit, plus file, line, and per-untracked-file bounds. There is not yet a `repo-triage diff` CLI command or semantic review engine; this milestone provides the extraction and parsing foundation only.
 
 Git output containing undecodable UTF-8 bytes is preserved with Python's `surrogateescape` representation and reported with a warning; callers should escape such values before terminal or interchange rendering. Standalone parser input supports Git binary markers and binary patch framing without interpreting binary payloads. The adapter compares file metadata before and after patch collection and asks the caller to retry if the changed-file set moves during collection. This detects common concurrent changes but cannot create an atomic snapshot of a live working tree.
+
+## Local issue understanding
+
+Issue descriptions can be parsed in-process without a network request or AI provider. The parser recognizes common headings or colon labels for the problem, expected and actual behavior, reproduction steps, and acceptance criteria:
+
+```python
+from repo_triage.analysis.issue import understand_issue
+from repo_triage.domain.models import IssueDescription
+
+issue = IssueDescription(
+    title="Retry fails after a timeout",
+    body=(
+        "## Problem statement\nA timed-out request cannot be retried.\n"
+        "## Expected behavior\nA retry starts a new request.\n"
+        "## Steps to reproduce\n1. Start a request.\n2. Let it time out.\n"
+        "## Acceptance criteria\n- A retry succeeds after the timeout.\n"
+    ),
+)
+understanding = understand_issue(issue)
+print(understanding.problem_statement)
+print(understanding.reproduction_steps)
+print(understanding.warnings)
+```
+
+The result keeps the original `IssueDescription` verbatim. Missing fields stay `None` or empty tuples; duplicate recognized sections are left unset and reported as ambiguous. Non-list reproduction or acceptance text is not converted into guessed steps. Unlabelled introductory text can be copied into `problem_statement`, with an explicit warning. Keywords use deterministic lexical frequency, and potentially affected file/module references are candidates copied from issue text only; they are not checked against a repository. The parser accepts at most 1,000,000 body characters and 20,000 lines, and bounds extracted references and keywords. It does not infer code behavior, test coverage, or whether a mentioned file exists.
+
+## Deterministic diff review
+
+Run deterministic checks against the current tracked working tree, staged changes, an explicit base reference, and optionally bounded untracked files:
+
+```sh
+repo-triage diff analyze .
+repo-triage diff analyze . --staged
+repo-triage diff analyze . --base main --include-untracked
+repo-triage diff analyze . --database ./local-guidance.sqlite3
+```
+
+The review reports trailing whitespace and likely conflict markers on added lines, changed source files without a path-matched changed test, diffs over 500 changed lines, per-file changes over 200 lines, applicable indexed instruction sections, and broad path spread (at least 12 changed files across at least 4 product-level directories). Conflict detection tracks nested marker blocks and skips recognizable Markdown fences, common block comments, and multiline strings; because it does not parse every language, ambiguous literal marker lines outside those contexts may still be reported. Python test matching supports common `test_*.py`, `*_test.py`, mirrored `tests/` paths, nested test directories, and `unit`/`integration` suite groups under common `src/`, `app/`, and `lib/` source roots. Findings are deterministic and ordered by severity, path, line, and rule ID. Guidance is matched by repository-wide scope or the directory scope of nested `AGENTS.md` files, including both paths for renames; matching surfaces references and does not claim that free-form instructions were violated. The test and scope checks are diff-local heuristics, not coverage analysis or issue-scope inference. Broad path spread is informational and does not claim that work is unrelated or out of scope. The command does not run tests, inspect unchanged source contents, call AI, or make repository changes. Index guidance first with `repo-triage guidance index PATH`; stale or missing indexes are reported as warnings.

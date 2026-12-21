@@ -240,6 +240,66 @@ def test_inspect_repository_without_commits(tmp_path: Path) -> None:
     assert "HEAD commit: No commits yet" in result.output
 
 
+def test_diff_analyze_renders_deterministic_findings_and_missing_index_warning(
+    git_repository: Path, tmp_path: Path
+) -> None:
+    source = git_repository / "src" / "module.py"
+    source.parent.mkdir()
+    source.write_text("value = 1  \n", encoding="utf-8")
+    database = tmp_path / "guidance.sqlite3"
+
+    result = runner.invoke(
+        app,
+        [
+            "diff",
+            "analyze",
+            str(git_repository),
+            "--include-untracked",
+            "--database",
+            str(database),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert "whitespace.trailing" in result.output
+    assert "tests.not_changed" in result.output
+    assert "No repository guidance is indexed" in result.output
+
+
+def test_diff_analyze_uses_the_indexed_repository_guidance(
+    git_repository: Path, tmp_path: Path
+) -> None:
+    (git_repository / "AGENTS.md").write_text(
+        "# Instructions\nKeep changes focused.\n", encoding="utf-8"
+    )
+    database = tmp_path / "guidance.sqlite3"
+    index_result = runner.invoke(
+        app,
+        ["guidance", "index", str(git_repository), "--database", str(database)],
+    )
+    assert index_result.exit_code == 0
+
+    source = git_repository / "src" / "module.py"
+    source.parent.mkdir()
+    source.write_text("value = 1\n", encoding="utf-8")
+    result = runner.invoke(
+        app,
+        [
+            "diff",
+            "analyze",
+            str(git_repository),
+            "--include-untracked",
+            "--database",
+            str(database),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert "guidance.applicable" in result.output
+    assert "AGENTS.md#Instructions" in result.output
+    assert "pending changes" not in result.output
+
+
 def test_guidance_index_show_and_status_commands(git_repository: Path, tmp_path: Path) -> None:
     (git_repository / "AGENTS.md").write_text("# Review\nKeep changes small.\n", encoding="utf-8")
     database = tmp_path / "guidance.sqlite3"

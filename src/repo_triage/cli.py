@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, cast
 
 import typer
 
@@ -19,7 +19,8 @@ from repo_triage.guidance.indexer import (
     get_indexed_guidance,
     index_guidelines,
 )
-from repo_triage.guidance.models import GuidanceWarning
+from repo_triage.guidance.models import GuidanceSection, GuidanceWarning, SectionKind
+from repo_triage.review import analyze_diff as run_deterministic_review
 from repo_triage.storage.database import StorageError
 
 APP_NAME = "repo-triage"
@@ -29,6 +30,7 @@ EXAMPLES = """Examples:
   repo-triage repo inspect ./path/to/repository
   repo-triage guidance index ./path/to/repository
   repo-triage guidance status ./path/to/repository
+  repo-triage diff analyze ./path/to/repository --include-untracked
 """
 
 app = typer.Typer(
@@ -50,6 +52,12 @@ guidance_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(guidance_app, name="guidance")
+diff_app = typer.Typer(
+    name="diff",
+    help="Analyze local Git changes with deterministic review rules.",
+    no_args_is_help=True,
+)
+app.add_typer(diff_app, name="diff")
 
 
 @app.callback()
@@ -224,6 +232,101 @@ def guidance_status(
         for source in sources:
             typer.echo(f"  {label}: {_escape_terminal_controls(source)}")
     _print_guidance_warnings(status.warnings)
+
+
+@diff_app.command("analyze")
+def analyze_repository_diff(
+    path: Annotated[
+        Path | None,
+        typer.Argument(
+            help="A directory inside the repository (defaults to the current directory)."
+        ),
+    ] = None,
+    staged: Annotated[bool, typer.Option("--staged", help="Review staged changes only.")] = False,
+    base: Annotated[
+        str | None,
+        typer.Option("--base", help="Compare the merge base with this Git commit or reference."),
+    ] = None,
+    include_untracked: Annotated[
+        bool, typer.Option("--include-untracked", help="Include bounded untracked file contents.")
+    ] = False,
+    database: Annotated[
+        Path | None,
+        typer.Option("--database", help="Use this SQLite database for indexed guidance."),
+    ] = None,
+) -> None:
+    """Run deterministic review rules on the selected local Git diff."""
+    try:
+        diff = GitRepository().diff(
+            path if path is not None else Path.cwd(),
+            staged_only=staged,
+            base_reference=base,
+            include_untracked=include_untracked,
+        )
+    except ValueError as exc:
+        _guidance_error(str(exc), code=2)
+    except InvalidRepositoryPathError as exc:
+        _guidance_error(str(exc), code=2)
+    except RepositoryError as exc:
+        _guidance_error(str(exc), code=3)
+
+    warnings = [
+        f"{warning.path}: {warning.message}" if warning.path else warning.message
+        for warning in diff.warnings
+    ]
+    sections: list[GuidanceSection] = []
+    try:
+        status = get_guidance_status(diff.repository_root, database_path=database)
+        if status.pending_changes:
+            warnings.append(
+                "The guidance index has pending changes; run 'repo-triage guidance index' "
+                "before relying on guidance matches."
+            )
+        indexed = get_indexed_guidance(diff.repository_root, database_path=database)
+        for document in indexed.documents:
+            for section in document.sections:
+                if section.kind not in {"instruction", "configuration"}:
+                    continue
+                sections.append(
+                    GuidanceSection(
+                        source_path=document.relative_path,
+                        heading=section.heading,
+                        heading_hierarchy=section.heading_hierarchy,
+                        content=section.content,
+                        start_line=section.start_line,
+                        end_line=section.end_line,
+                        file_format=section.file_format,
+                        kind=cast(SectionKind, section.kind),
+                    )
+                )
+    except GuidanceNotIndexedError:
+        warnings.append(
+            "No repository guidance is indexed; run 'repo-triage guidance index' to enable "
+            "guidance matching."
+        )
+    except StorageError as exc:
+        _guidance_error(str(exc), code=4)
+    except RepositoryError as exc:
+        _guidance_error(str(exc), code=3)
+
+    report = run_deterministic_review(diff, guidance_sections=sections, warnings=warnings)
+    typer.echo(
+        f"Review complete: {len(report.findings)} finding(s) "
+        f"({report.error_count} error, {report.warning_count} warning, {report.info_count} info)."
+    )
+    if not report.findings:
+        typer.echo("No deterministic findings.")
+    for finding in report.findings:
+        typer.echo(f"\n[{finding.severity.upper()}] {finding.rule_id}: {finding.message}")
+        if finding.file_path is not None:
+            location = _escape_terminal_controls(finding.file_path)
+            if finding.line_number is not None:
+                location += f":{finding.line_number}"
+            typer.echo(f"  Location: {location}")
+        typer.echo(f"  Evidence: {_escape_terminal_controls(finding.evidence)}")
+        typer.echo(f"  Explanation: {_escape_terminal_controls(finding.explanation)}")
+    for warning in report.warnings:
+        typer.echo(f"Warning: {_escape_terminal_controls(warning)}", err=True)
 
 
 def _guidance_error(message: str, *, code: int) -> NoReturn:

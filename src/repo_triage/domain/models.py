@@ -10,6 +10,16 @@ DiffChangeType: TypeAlias = Literal[
     "added", "modified", "deleted", "renamed", "copied", "type_changed", "unmerged", "unknown"
 ]
 DiffLineKind: TypeAlias = Literal["added", "deleted", "context"]
+IssueWarningCode: TypeAlias = Literal[
+    "duplicate_section",
+    "extraction_limit",
+    "input_too_large",
+    "malformed_section",
+    "missing_section",
+    "sanitized_input",
+    "unrecognized_section",
+    "unlabeled_content",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,3 +117,36 @@ class DiffResult:
     def deletions(self) -> int:
         """Total deleted lines across non-binary files."""
         return sum(changed_file.deletions for changed_file in self.files)
+
+
+@dataclass(frozen=True, slots=True)
+class IssueDescription:
+    """Developer-provided issue title and body, preserved verbatim by parsing."""
+
+    body: str
+    title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IssueWarning:
+    """A deterministic parsing warning with an optional source line."""
+
+    code: IssueWarningCode
+    message: str
+    line_number: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IssueUnderstanding:
+    """Structured issue fields extracted without changing their source description."""
+
+    original: IssueDescription
+    problem_statement: str | None
+    expected_behavior: str | None
+    actual_behavior: str | None
+    reproduction_steps: tuple[str, ...]
+    acceptance_criteria: tuple[str, ...]
+    relevant_keywords: tuple[str, ...]
+    potentially_affected_files: tuple[str, ...]
+    potentially_affected_modules: tuple[str, ...]
+    warnings: tuple[IssueWarning, ...]
