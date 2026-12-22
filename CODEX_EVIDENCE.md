@@ -169,6 +169,61 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** SQLite behavior and local ancestry are consistent with the approved design. No commit, push, fetch, force-push, Git reinitialization, or history rewrite was performed.
 
+### Task 06.5 — Deterministic pull request drafts
+
+- **Lifecycle stage:** Implementation, testing, independent code review, and documentation
+- **Task description:** Added pure PR draft assembly, Markdown and versioned JSON renderers, and the local `pr draft` command.
+- **Model used:** GPT-6 (session model identification)
+- **Reasoning effort used:** Not exposed
+- **Reason for selecting that effort:** The work required reviewing existing model boundaries, privacy controls, and adversarial rendering cases. No selectable effort value was exposed.
+- **Changes generated:** Added `src/repo_triage/analysis/pr_draft.py`, `src/repo_triage/output/__init__.py`, `src/repo_triage/output/pr_template.py`, `tests/test_pr_draft.py`, and `tests/test_pr_template.py`. Updated `src/repo_triage/analysis/__init__.py`, `src/repo_triage/cli.py`, `tests/test_cli.py`, and `README.md`.
+- **Implementation decisions:** Reused the existing diff, issue, review and alignment APIs. Draft models retain selected issue fields, file metadata and concise findings, excluding original issue bodies and raw source evidence. Titles and ordering are deterministic. Markdown escapes untrusted text and JSON uses an explicit versioned projection without the repository root. The default review discloses omitted guidance checks. Explicit guidance databases are opened read-only without initialization or migrations and may be stale. Output files must be newly created.
+- **Validation provenance:** Recommended checks are unchecked. User-reported outcomes are labeled unverified. No independent test results are inferred or executed by the generator.
+- **Tests performed:** Final `python -m pytest -q` passed with 193 passed and 2 skipped in 79.48 seconds. The two existing guidance symlink tests were skipped because Windows denied symlink creation with WinError 1314. Ruff lint and formatting checks passed, with 41 files formatted. `git diff --check` passed. Installed CLI version, repository inspection, draft help and JSON generation succeeded.
+- **Independent review:** Checked path traversal and Windows-rooted paths, bounded inputs, Markdown/HTML and control-character escaping, surrogate handling, root redaction, read-only database access, output-file overwrite protection and Git index preservation. Added regression coverage for these cases.
+- **Limitations:** Drafts do not establish semantic completion or independently verify tests. Guidance from an explicitly supplied cache can be stale. Selected issue fields and reported commands may contain sensitive information and should be reviewed before sharing. Output is bounded after rendering. The command inherits the existing diff extraction consistency limits.
+- **Git commit hash:** No commit
+- **Outcome:** Implemented and validated locally. No staging, commit or push was performed.
+
+### Phase 2 — Targeted QA remediation
+
+- **Lifecycle stage:** Security remediation and regression validation
+- **Model used:** GPT-6 (session model identification)
+- **Reasoning effort:** Not exposed
+- **Changes:** Disabled configured Git clean/process drivers for inspection, blocked Git transports and lazy fetch, and avoided dirty-submodule inspection. Rejected staged-only selection with untracked inclusion. Removed raw diagnostic text and rejected paths from shareable issue/diff warnings. Bound review reports to a SHA-256 fingerprint of the complete normalized diff.
+- **Validation:** `python -m pytest -q` passed with 199 passed and 2 skipped in 98.96 seconds. The two existing symlink tests were skipped because Windows denied symlink creation (WinError 1314). Ruff lint and formatting checks and `git diff --check` passed.
+- **Security probes:** Controlled clean/process filter fixtures passed without creating their execution marker. Repeated private-heading and absolute-path probes found no disclosure in Markdown, JSON or alignment warnings. Conflicting staged/untracked options were rejected. Matching review fingerprints were accepted and mismatched ones rejected.
+- **Limitations:** Filter transformations and dirty submodule worktrees are omitted from inspection. Filter configuration is inspected before each relevant Git command, so concurrent changes to Git configuration remain a race. Selected issue fields and explicitly reported commands are still included in drafts and should be reviewed before sharing.
+- **Git commit hash:** No commit
+- **Outcome:** All four reported findings were addressed locally. No staging, commit or push was performed.
+
+### Phase 2.3 — Privacy remediation and regression validation
+
+- GPT-6.3-astra. Reasoning effort was not exposed.
+- Reused the issue redactor for labeled problem statements and each guidance heading before joining the hierarchy. Preserved original issue input and relative guidance references. Replaced raw draft output filesystem errors with path-free messages and retained exit code 2.
+- Added eight cases in tests/test_issue.py and tests/test_cli.py and strengthened the existing exclusive-create test. Covered POSIX, drive and UNC paths in sentences, indexed AGENTS.md headings, Markdown and JSON, and simulated permission, invalid destination and other write failures. A real repeated write preserved the existing file.
+- The project environment ran `python -m pytest -v` with 214 passed and 2 skipped in 253.27 seconds. Windows denied native file and directory symlink creation (WinError 1314). Ruff lint and format checks with --no-cache passed across 42 files. Git diff whitespace checks passed.
+- Redaction removes the rest of a matching line and does not detect arbitrary secrets. Original issue and cached guidance content remain private inputs. No Git adapter changes or commit.
+
+### Local MVP completion — Integration and release readiness
+
+- Security review and regression validation with GPT-6.3-astra. Reasoning effort was not exposed. No project commit.
+- Confirmed Phase 2.3 redaction and exclusive output handling. Extended redaction to guidance display, including nested headings repeated in parent content, and application error diagnostics. Replaced input read errors with fixed guidance. Successful repository inspection still displays local identity.
+- A same-size edit with unchanged file timestamp produced a native patch but an empty adapter diff. Preserving the original index timestamp on the private copy restored the patch. Added a regression and checked original index bytes. The live worktree is still mutable.
+- Independent disposable Git probes injected clean and process settings immediately before status and name-status. All four isolated calls avoided the marker and native controls triggered it. Compared index bytes across stale-stat, staged and unstaged inspections. Checked incompatible flags, provenance mismatch, existing outputs and missing directories.
+- Exercised empty and mixed diffs, added, renamed, deleted, binary and Unicode paths with spaces, incomplete, malformed, duplicate and oversized issues, stale and missing guidance, path privacy, Markdown escaping and repeatable JSON. The project launcher passed 11 help checks and six workflow commands outside the checkout.
+- Windows Python 3.11 project environment, python -m pytest -v, 217 collected, 215 passed, zero failures, two skips in 239.20 seconds. Windows denied native file and directory symlink creation with WinError 1314 at tests/test_guidance.py lines 121 and 138. Ruff lint and formatting passed with --no-cache across 42 files. git diff --check passed.
+- Built a wheel from a disposable source copy with local build tools and checked every Python module. Installed offline with cached wheels. The first clean environment passed pip check but its launcher exited 1 without diagnostics. In a second temporary location pip check, Python and console version 0.1.0 and seven help checks passed. First failure unexplained. Fresh online dependency resolution and other operating systems were not tested.
+- Reviewed 15 modified and six untracked files. No generated artifacts or matching credential patterns found. This scan cannot rule out every secret. No remote verification or publication.
+
+### RC-01 — Release candidate privacy remediation
+
+- The earlier root boundary excluded Markdown delimiters and missed repeated separators. Relative-file extraction could then recover a private path suffix. Updated the shared issue redactor to recognize formatted roots before reference extraction, preserve surrounding prose at identifiable filename boundaries and sanitize CLI review and guidance warnings. Existing alignment, guidance and draft consumers reuse that policy.
+- Expanded issue, indexed nested heading and PR template tests. The focused selection passed 27 cases. A separate in-memory matrix passed five path forms with seven wrappers each across extraction, alignment, Markdown and JSON, retaining repository-relative references.
+- Windows project environment, `python -m pytest -v --tb=short` collected 228 tests. 226 passed, zero failed and two skipped in 151.45 seconds. Native file and directory symlinks were unavailable at tests/test_guidance.py lines 121 and 138 (WinError 1314). Filter isolation, stale-index, staged selection, provenance and SQLite regressions passed. Ruff lint and format checks with --no-cache passed for 42 files. Git diff whitespace check passed.
+- Built the 0.1.0 wheel offline in a temporary copy, checked package modules and entry point, then used the existing environment launcher with the wheel on PYTHONPATH outside the checkout. Version, seven help commands and staged Markdown and JSON v1 passed. The first harness held the archive open during cleanup (WinError 32). Repeating with a closed archive passed including cleanup. No fresh dependency installation in this run.
+- Path boundaries are heuristic. Original issue text and cached guidance are retained. No guarantee for obfuscated paths, ambiguous filenames or arbitrary secrets. No project commit.
+
 ## Entry template
 
 ### Task 06.1 — Git diff extraction and parsing engine
@@ -339,6 +394,17 @@ Record work performed on this project without inferring unavailable model metada
 - **Outcome:** Implemented and validated the deterministic issue-to-diff matching API. No Git staging, commit, or push was performed.
 
 ## Entry template
+
+### Phase 2.1 — Security remediation
+
+- **Lifecycle stage:** Security remediation and regression validation.
+- **Model and effort:** GPT-6 session identification. Reasoning effort was not exposed.
+- **Changes:** Updated Git inspection to use a temporary, independently configured Git directory with a copied index and read-only access to the original object database and working tree. Only validated comparison settings are carried over. Disabled automatic index refresh. Content-based numstat filtering removes stat-only name-status entries without refreshing the index. Updated issue parsing, alignment and draft generation to redact absolute paths from shareable text.
+- **Reproduction:** `python -m pytest tests/test_git_repository.py -k "concurrent_original_config or stale_index" -v` exercises configuration injection after snapshot creation and compares index bytes around inspection. `python -m pytest tests/test_pr_template.py -k absolute_path -v` exercises POSIX, drive, UNC and colon-delimited paths in Markdown and JSON. Fixtures use disposable repositories and harmless marker files.
+- **Validation:** `./.venv/Scripts/python.exe -m pytest -v` passed with 206 passed and 2 skipped in 213.45 seconds. Native symlink tests were skipped because Windows denied symlink creation (WinError 1314). `./.venv/Scripts/python.exe -m ruff check . --no-cache`, `./.venv/Scripts/python.exe -m ruff format --check . --no-cache` and `git diff --check` passed.
+- **Findings:** Filter configuration changes in the original repository do not affect snapshot commands. Stale index stat metadata does not change either index during inspection. Rejected absolute paths are omitted from shareable issue fields. Existing staged selection and review provenance tests also passed.
+- **Limitations:** Global attributes and excludes and custom Git settings are omitted. Sparse worktrees are rejected. The live working tree and object database can change during inspection, and another process with access to the temporary directory could alter it. Redaction recognizes common absolute path forms; other sensitive issue text still requires review before sharing.
+- **Git commit:** None. No staging, commit or push performed.
 
 ### Task <number> — <short name>
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from typer.testing import CliRunner
@@ -138,6 +140,7 @@ def test_inspect_invalid_directory_reports_usage_error(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "does not exist" in result.output.lower()
+    assert tmp_path.name not in result.output
 
 
 def test_inspect_error_escapes_surrogateescape_values(
@@ -341,3 +344,159 @@ def test_guidance_command_rejects_non_repository(tmp_path: Path) -> None:
 
     assert result.exit_code == 3
     assert "Not inside a Git working tree" in result.output
+
+
+def test_pr_draft_cli_is_read_only(git_repository: Path, tmp_path: Path) -> None:
+    issue = tmp_path / "issue.md"
+    issue.write_text(
+        "## Problem statement\nCache fails.\n## Acceptance criteria\n- Cache works.\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "checks.json"
+    report.write_text('[{"command":"pytest","outcome":"passed"}]', encoding="utf-8")
+    source = git_repository / "README.md"
+    source.write_text("changed\n", encoding="utf-8")
+    index = git_repository / ".git" / "index"
+    before = index.read_bytes()
+    output = tmp_path / "draft.json"
+    args = [
+        "pr",
+        "draft",
+        str(git_repository),
+        "--issue",
+        str(issue),
+        "--title",
+        "Cache fix",
+        "--format",
+        "json",
+        "--validation-report",
+        str(report),
+        "--out",
+        str(output),
+    ]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert data["schema_version"] == 1
+    assert data["pr_draft"]["title"] == "Cache fix"
+    assert data["pr_draft"]["validation"]["independently_verified"] == []
+    assert data["pr_draft"]["validation"]["user_reported"][0]["outcome"] == "passed"
+    assert str(git_repository) not in output.read_text(encoding="utf-8")
+    assert index.read_bytes() == before
+    assert source.read_text(encoding="utf-8") == "changed\n"
+    original_output = output.read_bytes()
+    repeated = runner.invoke(app, args)
+    assert repeated.exit_code == 2
+    assert "already exists" in repeated.output
+    assert output.name not in repeated.output and tmp_path.name not in repeated.output
+    assert output.read_bytes() == original_output
+
+
+def test_guidance_heading_privacy(git_repository: Path, tmp_path: Path) -> None:
+    (git_repository / "AGENTS.md").write_text(
+        "# Check src/cache.py and *///home/private/secret.py*\nRules\n"
+        "## Inspect ~~C:\\Users\\private\\secret.py~~\nRules\n"
+        "### Inspect ~~\\\\server\\share\\secret.py~~\nRules\n",
+        encoding="utf-8",
+    )
+    args = [str(git_repository), "--database", str(tmp_path / "rules.db")]
+    assert runner.invoke(app, ["guidance", "index", *args]).exit_code == 0
+    shown = runner.invoke(app, ["guidance", "show", *args])
+    assert shown.exit_code == 0
+    assert "src/cache.py" in shown.output and "secret.py" not in shown.output
+    (git_repository / "README.md").write_text("changed\n", encoding="utf-8")
+    review = runner.invoke(app, ["diff", "analyze", *args])
+    assert review.exit_code == 0
+    assert "AGENTS.md#Check src/cache.py" in review.output
+    assert review.output.count("[absolute path omitted]") >= 3
+    assert "Explanation:" in review.output
+    for fmt in ("markdown", "json"):
+        draft = runner.invoke(app, ["pr", "draft", *args, "--format", fmt])
+        assert draft.exit_code == 0
+        assert "guidance" in draft.output
+        for token in ("private", "secret", "server"):
+            assert token not in review.output + draft.output
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (PermissionError, "writable"),
+        (FileNotFoundError, "existing directory"),
+        (IsADirectoryError, "existing directory"),
+        (OSError, "free space"),
+    ],
+)
+def test_private_output_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], message: str
+) -> None:
+    from repo_triage.domain.models import DiffResult
+
+    destination = tmp_path / "private-output.json"
+    monkeypatch.setattr(Path, "open", Mock(side_effect=error(str(destination))))
+    monkeypatch.setattr(
+        GitRepository, "diff", lambda *a, **kw: DiffResult(tmp_path, (), False, None, 0)
+    )
+    result = runner.invoke(app, ["pr", "draft", "--out", str(destination)])
+    assert result.exit_code == 2
+    assert message in result.output
+    assert destination.name not in result.output and tmp_path.name not in result.output
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--format", "xml"],
+        ["--title", "Missing issue"],
+        ["--issue", "missing-issue.md"],
+    ],
+)
+def test_pr_draft_rejects_invalid_options(git_repository: Path, extra: list[str]) -> None:
+    result = runner.invoke(app, ["pr", "draft", str(git_repository), *extra])
+    assert result.exit_code == 2
+    assert "Error:" in result.output
+
+
+def test_pr_draft_rejects_invalid_validation_report(git_repository: Path, tmp_path: Path) -> None:
+    report = tmp_path / "report.json"
+    for content in (
+        '{"command":"pytest"}',
+        '[{"command":"pytest","outcome":"verified"}]',
+        "x" * 65537,
+        "[" * 2000,
+    ):
+        report.write_text(content, encoding="utf-8")
+        result = runner.invoke(
+            app, ["pr", "draft", str(git_repository), "--validation-report", str(report)]
+        )
+        assert result.exit_code == 2
+        assert "Error:" in result.output
+
+
+def test_pr_draft_guidance_database_is_read_only(git_repository: Path, tmp_path: Path) -> None:
+    database = tmp_path / "guidance.sqlite3"
+    missing = runner.invoke(app, ["pr", "draft", str(git_repository), "--database", str(database)])
+    assert missing.exit_code == 4
+    assert not database.exists()
+    indexed = runner.invoke(
+        app, ["guidance", "index", str(git_repository), "--database", str(database)]
+    )
+    assert indexed.exit_code == 0, indexed.output
+    before = database.read_bytes()
+    result = runner.invoke(
+        app, ["pr", "draft", str(git_repository), "--database", str(database), "--format", "json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert database.read_bytes() == before
+    assert any("stale" in warning for warning in json.loads(result.output)["warnings"])
+
+
+@pytest.mark.parametrize(("group", "command"), [("pr", "draft"), ("diff", "analyze")])
+def test_staged_and_untracked_are_incompatible(
+    git_repository: Path, group: str, command: str
+) -> None:
+    result = runner.invoke(
+        app, [group, command, str(git_repository), "--staged", "--include-untracked"]
+    )
+    assert result.exit_code == 2
+    assert "staged_only cannot be combined with include_untracked" in result.output

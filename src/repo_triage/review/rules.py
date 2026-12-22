@@ -217,6 +217,9 @@ def match_repository_guidance(
     This rule only links relevant guidance; it does not infer whether prose was
     followed or violated.
     """
+    # Import lazily because the analysis package also exports the draft generator.
+    from repo_triage.analysis.issue import redact_absolute_paths
+
     instruction_sections = tuple(section for section in sections if section.kind == "instruction")
     findings: list[ReviewFinding] = []
     for changed_file in diff.files:
@@ -233,7 +236,8 @@ def match_repository_guidance(
         if not applicable:
             continue
         references = tuple(
-            f"{section.source_path}#{' / '.join(section.heading_hierarchy) or '(preamble)'}"
+            f"{section.source_path}#"
+            + (" / ".join(map(redact_absolute_paths, section.heading_hierarchy)) or "(preamble)")
             for section in applicable[:MAX_GUIDANCE_REFERENCES]
         )
         omitted = len(applicable) - len(references)

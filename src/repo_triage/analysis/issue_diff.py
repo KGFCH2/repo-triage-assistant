@@ -8,10 +8,12 @@ import os
 import re
 from pathlib import PurePosixPath, PureWindowsPath
 
+from repo_triage.analysis.issue import redact_absolute_paths, shareable_issue_warning
 from repo_triage.domain.models import (
     ChangedFile,
     DiffChangeType,
     DiffResult,
+    DiffWarning,
     IssueDiffCategory,
     IssueDiffFinding,
     IssueDiffReport,
@@ -78,6 +80,16 @@ _REQUIREMENT_FIELDS = (
 )
 
 
+def shareable_diff_warning(warning: DiffWarning) -> str:
+    """Summarize a diff limitation without exporting paths or diagnostic text."""
+    message = warning.message.casefold()
+    if "utf-8" in message or "non-utf-8" in message:
+        return "Git reported non-UTF-8 data; some text may not render normally."
+    if "untracked file(s) were not included" in message:
+        return "Untracked files were excluded from the diff."
+    return "Git reported a diff limitation; inspect the local repository for details."
+
+
 def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDiffReport:
     """Compare explicit issue path/requirement hints to normalized changed paths.
 
@@ -93,12 +105,11 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
         warnings.append(
             "Issue has no unambiguous problem, expected behavior, or acceptance criteria."
         )
-    warnings.extend(f"Issue parser: {warning.message}" for warning in issue.warnings)
+    warnings.extend(
+        f"Issue parser: {shareable_issue_warning(warning)}" for warning in issue.warnings
+    )
     if diff.warnings:
-        warnings.extend(
-            f"Git diff: {warning.path + ': ' if warning.path else ''}{warning.message}"
-            for warning in diff.warnings
-        )
+        warnings.extend(shareable_diff_warning(warning) for warning in diff.warnings)
 
     files = tuple(sorted(diff.files, key=_changed_file_key))
     findings: list[IssueDiffFinding] = []
@@ -107,9 +118,7 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
     for reference in references:
         normalized = _normalize_issue_path(reference)
         if normalized is None:
-            warnings.append(
-                f"Unsafe or non-repository-relative issue path was ignored: {reference!r}."
-            )
+            warnings.append("Unsafe or non-repository-relative issue path was ignored.")
             continue
         safe_references.append(normalized)
 
@@ -125,7 +134,7 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
                 _finding(
                     "expected_path_missing",
                     "warning",
-                    f"Issue-referenced path is not present in the selected diff: {reference}.",
+                    "Issue-referenced path is not present in the selected diff.",
                     requirement=None,
                     issue_path=reference,
                     changed_path=None,
@@ -145,7 +154,7 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
                     _finding(
                         "expected_path_missing",
                         "warning",
-                        f"Issue-referenced path was deleted by the selected diff: {reference}.",
+                        "Issue-referenced path was deleted by the selected diff.",
                         requirement=None,
                         issue_path=reference,
                         changed_path=matched_path,
@@ -193,9 +202,7 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
     issue_tokens = _all_issue_tokens(issue)
     for index, changed_file in enumerate(files):
         if not _safe_changed_paths(changed_file):
-            warnings.append(
-                f"Unsafe or non-repository-relative diff path was ignored: {changed_file.path!r}."
-            )
+            warnings.append("Unsafe or non-repository-relative diff path was ignored.")
             continue
         if index in matched_files:
             continue
@@ -206,7 +213,7 @@ def match_issue_to_diff(issue: IssueUnderstanding, diff: DiffResult) -> IssueDif
             _finding(
                 "potentially_unrelated",
                 "info",
-                f"Changed path may be unrelated to the parsed issue: {changed_file.path}.",
+                "Changed path may be unrelated to the parsed issue.",
                 requirement=None,
                 issue_path=None,
                 changed_path=changed_file.path,
@@ -235,7 +242,7 @@ def _requirements(issue: IssueUnderstanding) -> tuple[tuple[str, str], ...]:
             continue
         values = (value,) if isinstance(value, str) else value
         for requirement in values:
-            normalized = " ".join(requirement.split())
+            normalized = " ".join(redact_absolute_paths(requirement).split())
             if normalized:
                 requirements.add((label, normalized))
     return tuple(sorted(requirements, key=lambda item: (item[0], item[1].casefold(), item[1])))
@@ -243,7 +250,14 @@ def _requirements(issue: IssueUnderstanding) -> tuple[tuple[str, str], ...]:
 
 def _normalize_git_path(path: str) -> str | None:
     """Validate Git's slash-separated relative path without rewriting it."""
-    if not path or "\0" in path:
+    windows_path = PureWindowsPath(path)
+    if (
+        not path
+        or "\0" in path
+        or windows_path.drive
+        or windows_path.root
+        or redact_absolute_paths(path) != path
+    ):
         return None
     parsed = PurePosixPath(path)
     if parsed.is_absolute():

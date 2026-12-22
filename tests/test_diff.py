@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,23 @@ def _init_repository(path: Path, files: dict[str, bytes] | None = None) -> Path:
     _git(path, "add", "--all")
     _git(path, "commit", "--quiet", "-m", "initial")
     return path
+
+
+def test_snapshot_preserves_same_timestamp_edits(tmp_path: Path) -> None:
+    root = _init_repository(tmp_path / "repo")
+    path = root / "tracked.txt"
+    index = root / ".git/index"
+    stamp = path.stat().st_mtime_ns
+    os.utime(index, ns=(stamp, stamp))
+    before = index.read_bytes()
+    path.write_bytes(b"edited\n")
+    os.utime(path, ns=(stamp, stamp))
+    adapter = GitRepository()
+    with adapter._isolated_repository(root) as snapshot:
+        assert snapshot._git_directory is not None
+        assert (snapshot._git_directory / "index").stat().st_mtime_ns == index.stat().st_mtime_ns
+    assert [file.path for file in adapter.diff(root).files] == ["tracked.txt"]
+    assert index.read_bytes() == before
 
 
 def test_added_modified_and_deleted_files_are_classified(tmp_path: Path) -> None:
@@ -352,6 +370,8 @@ def test_diff_result_warns_when_invalid_utf8_git_bytes_are_preserved(
             return str(repository)
         if arguments[0] == "diff" and "--name-status" in arguments:
             return "M\0bad\udcffname.txt\0"
+        if arguments[0] == "diff" and "--numstat" in arguments:
+            return "1\t1\tbad\udcffname.txt\0"
         if arguments[0] == "diff":
             return patch
         if arguments[0] == "ls-files":
@@ -366,6 +386,7 @@ def test_diff_result_warns_when_invalid_utf8_git_bytes_are_preserved(
 
     monkeypatch.setattr(GitRepository, "_run_git", fake_run_git)
     monkeypatch.setattr(GitRepository, "_run_git_result", fake_run_git_result)
+    monkeypatch.setattr(GitRepository, "_isolated_repository", lambda self, root: nullcontext(self))
 
     result = GitRepository().diff(repository)
 

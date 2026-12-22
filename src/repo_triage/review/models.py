@@ -29,6 +29,7 @@ class ReviewReport:
     repository_root: Path
     findings: tuple[ReviewFinding, ...]
     warnings: tuple[str, ...] = ()
+    diff_fingerprint: str | None = None
 
     @property
     def error_count(self) -> int:

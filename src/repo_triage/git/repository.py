@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Event, Lock, Thread
@@ -22,6 +25,7 @@ from repo_triage.git.diff import (
 
 COMMAND_TIMEOUT_SECONDS = 10
 MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+MAX_GIT_METADATA_BYTES = 256 * 1024 * 1024
 DEFAULT_MAX_DIFF_FILES = 500
 DEFAULT_MAX_UNTRACKED_FILE_BYTES = 1024 * 1024
 
@@ -99,11 +103,16 @@ class GitRepository:
         self._git_executable = git_executable
         self._timeout_seconds = timeout_seconds
         self._max_output_bytes = max_output_bytes
+        self._git_directory: Path | None = None
+        self._comparison_settings: tuple[str, ...] = ()
 
     def inspect(self, path: Path | str = ".") -> RepositoryInspection:
         """Inspect the repository containing *path*."""
         root = self.resolve_root(path)
+        with self._isolated_repository(root) as isolated:
+            return isolated._inspect_root(root)
 
+    def _inspect_root(self, root: Path) -> RepositoryInspection:
         branch_result = self._run_git_result(
             ["symbolic-ref", "--quiet", "--short", "HEAD"], cwd=root
         )
@@ -128,7 +137,14 @@ class GitRepository:
                 raise self._command_error("rev-parse HEAD", head_result)
 
         status_output = self._run_git(
-            ["status", "--porcelain=v1", "-z", "--untracked-files=all"], cwd=root
+            [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                "--ignore-submodules=dirty",
+            ],
+            cwd=root,
         )
         staged, unstaged, untracked = self._count_status_entries(status_output)
 
@@ -181,11 +197,37 @@ class GitRepository:
             raise ValueError("max_untracked_file_bytes must be greater than zero")
         if staged_only and base_reference is not None:
             raise ValueError("staged_only cannot be combined with base_reference")
+        if staged_only and include_untracked:
+            raise ValueError("staged_only cannot be combined with include_untracked")
 
         root = self.resolve_root(path)
-        if base_reference is not None:
-            commit = self._resolve_commit(root, base_reference)
-            comparison = ["--merge-base", commit]
+        base_commit = (
+            self._resolve_commit(root, base_reference) if base_reference is not None else None
+        )
+        with self._isolated_repository(root) as isolated:
+            return isolated._diff_root(
+                root,
+                staged_only=staged_only,
+                base_reference=base_reference,
+                base_commit=base_commit,
+                include_untracked=include_untracked,
+                max_files=max_files,
+                max_untracked_file_bytes=max_untracked_file_bytes,
+            )
+
+    def _diff_root(
+        self,
+        root: Path,
+        *,
+        staged_only: bool,
+        base_reference: str | None,
+        base_commit: str | None,
+        include_untracked: bool,
+        max_files: int,
+        max_untracked_file_bytes: int,
+    ) -> DiffResult:
+        if base_commit is not None:
+            comparison = ["--merge-base", base_commit]
         else:
             head = self._run_git_result(
                 ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"],
@@ -204,7 +246,13 @@ class GitRepository:
                 commit = self._validated_commit_id(head.stdout.strip())
                 comparison = ["--cached", commit] if staged_only else [commit]
 
-        common_options = ["--find-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
+        common_options = [
+            "--find-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--ignore-submodules=dirty",
+        ]
         metadata = self._collect_diff_metadata(root, common_options, comparison, max_files)
         warnings: list[DiffWarning] = []
         if any(
@@ -347,10 +395,38 @@ class GitRepository:
     ) -> tuple[DiffFileMetadata, ...]:
         """Collect bounded file metadata for a consistency check around patch capture."""
         name_status = self._run_git(
-            ["diff", *common_options, "--name-status", "-z", *comparison, "--"], cwd=root
+            ["diff", *common_options, "--name-status", "-z", *comparison, "--"],
+            cwd=root,
         )
         try:
-            return parse_name_status_z(name_status, max_files=max_files).files
+            files = parse_name_status_z(name_status, max_files=max_files).files
+            if not files:
+                return files
+            # With index refresh disabled, name-status can report stat-only
+            # changes. Numstat checks content without refreshing the index.
+            numstat = self._run_git(
+                ["diff", *common_options, "--numstat", "-z", *comparison, "--"], cwd=root
+            )
+            records = iter(numstat.split("\0"))
+            paths: set[tuple[str, str]] = set()
+            for record in records:
+                if not record:
+                    continue
+                fields = record.split("\t", 2)
+                if len(fields) != 3:
+                    raise DiffParseError("Invalid numstat record.")
+                if fields[2]:
+                    paths.add((fields[2], fields[2]))
+                else:
+                    old, new = next(records, ""), next(records, "")
+                    if not old or not new:
+                        raise DiffParseError("Invalid numstat rename record.")
+                    paths.add((old, new))
+            return tuple(
+                file
+                for file in files
+                if (file.old_path or file.new_path, file.new_path or file.old_path) in paths
+            )
         except DiffParseError as error:
             if "file-count limit" in str(error):
                 raise GitDiffLimitError(str(error)) from error
@@ -461,6 +537,159 @@ class GitRepository:
             raise self._command_error(" ".join(arguments), result)
         return result.stdout
 
+    @contextmanager
+    def _isolated_repository(self, root: Path) -> Iterator[GitRepository]:
+        """Inspect a private metadata snapshot with no executable Git configuration.
+
+        The worktree and object database remain read-only. Repository configuration
+        is never loaded by commands that can apply filters.
+        """
+
+        def git_path(name: str) -> Path:
+            value = self._run_git(
+                ["rev-parse", "--path-format=absolute", "--git-path", name], cwd=root
+            ).rstrip("\r\n")
+            if not value or "\n" in value or "\r" in value:
+                raise GitCommandError("Git returned an unsupported metadata path.")
+            return Path(value)
+
+        object_format = self._run_git(["rev-parse", "--show-object-format"], cwd=root).strip()
+        if object_format not in {"sha1", "sha256"}:
+            raise GitCommandError("Unsupported Git object format.")
+        objects = git_path("objects")
+        if any(char in objects.as_posix() for char in "\r\n\0"):
+            raise GitCommandError("Unsupported Git object directory path.")
+        head = self._run_git_result(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=root)
+        if head.returncode not in {0, 1}:
+            raise GitCommandError("Could not resolve the repository HEAD.")
+        symbolic = self._run_git_result(["symbolic-ref", "--quiet", "HEAD"], cwd=root)
+        if symbolic.returncode not in {0, 1}:
+            raise GitCommandError("Could not resolve the repository branch.")
+        branch = symbolic.stdout.rstrip("\r\n") if symbolic.returncode == 0 else None
+        if branch is not None and (
+            not branch.startswith("refs/")
+            or any(part in {"", ".", ".."} for part in branch.split("/"))
+            or any(char.isspace() or char in "\\:\0" for char in branch)
+        ):
+            raise GitCommandError("Unsupported Git reference name.")
+        if head.returncode == 1 and branch is None:
+            raise GitCommandError("Could not resolve the repository HEAD.")
+
+        # Carry only non-executable settings that affect worktree comparisons.
+        config = self._run_git_result(
+            [
+                "config",
+                "--null",
+                "--get-regexp",
+                r"^core\.(autocrlf|eol|safecrlf|filemode|ignorecase|symlinks|precomposeunicode|quotepath|sparsecheckout)$",
+            ],
+            cwd=root,
+        )
+        if config.returncode not in {0, 1}:
+            raise GitCommandError("Could not inspect Git comparison settings.")
+        settings: list[str] = []
+        allowed = {
+            "true",
+            "false",
+            "yes",
+            "no",
+            "on",
+            "off",
+            "1",
+            "0",
+            "input",
+            "warn",
+            "lf",
+            "crlf",
+            "native",
+        }
+        for entry in config.stdout.split("\0"):
+            if not entry:
+                continue
+            key, separator, value = entry.partition("\n")
+            value = value.casefold()
+            if not separator or value not in allowed or not re.fullmatch(r"core\.[a-z]+", key):
+                raise GitCommandError("Unsupported Git comparison setting.")
+            if key == "core.sparsecheckout":
+                if value not in {"false", "no", "off", "0"}:
+                    raise GitCommandError(
+                        "Sparse worktrees are not supported for isolated inspection."
+                    )
+                continue
+            settings.append(f"{key}={value}")
+
+        index = git_path("index")
+        metadata = [
+            (index, "index"),
+            (git_path("info/exclude"), "info/exclude"),
+            (git_path("info/attributes"), "info/attributes"),
+            (git_path("shallow"), "shallow"),
+        ]
+        shared = sorted(index.parent.glob("sharedindex.*"))
+        if len(shared) > 128:
+            raise GitCommandError("Too many shared Git index files.")
+        metadata.extend((path, path.name) for path in shared)
+        try:
+            with tempfile.TemporaryDirectory(prefix="repo-triage-git-") as directory:
+                git_dir = Path(directory)
+                for subdir in ("objects/info", "objects/pack", "refs/heads", "info"):
+                    (git_dir / subdir).mkdir(parents=True, exist_ok=True)
+                config_text = "[core]\nrepositoryformatversion = "
+                config_text += (
+                    "1\nbare = false\n[extensions]\nobjectformat = sha256\n"
+                    if object_format == "sha256"
+                    else "0\nbare = false\n"
+                )
+                (git_dir / "config").write_bytes(config_text.encode("ascii"))
+                (git_dir / "empty").write_bytes(b"")
+                (git_dir / "objects/info/alternates").write_bytes(
+                    (objects.as_posix() + "\n").encode("utf-8", "surrogateescape")
+                )
+                oid = (
+                    self._validated_commit_id(head.stdout.strip()) if head.returncode == 0 else None
+                )
+                if branch:
+                    (git_dir / "HEAD").write_bytes(
+                        f"ref: {branch}\n".encode("utf-8", "surrogateescape")
+                    )
+                    if oid:
+                        ref = git_dir.joinpath(*branch.split("/"))
+                        ref.parent.mkdir(parents=True, exist_ok=True)
+                        ref.write_bytes((oid + "\n").encode("ascii"))
+                else:
+                    (git_dir / "HEAD").write_bytes((str(oid) + "\n").encode("ascii"))
+                remaining = MAX_GIT_METADATA_BYTES
+                for source, destination in metadata:
+                    if source.is_symlink():
+                        raise GitCommandError("Symbolic Git metadata files are not supported.")
+                    if not source.exists():
+                        continue
+                    if not source.is_file():
+                        raise GitCommandError("Unsupported Git metadata file.")
+                    target = git_dir / destination
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with source.open("rb") as src, target.open("wb") as dst:
+                        index_time = os.fstat(src.fileno()).st_mtime_ns
+                        while chunk := src.read(min(65536, remaining + 1)):
+                            remaining -= len(chunk)
+                            if remaining < 0:
+                                raise GitCommandError(
+                                    "Git metadata exceeds the snapshot size limit."
+                                )
+                            dst.write(chunk)
+                    # Git uses the index timestamp to recheck same-tick edits.
+                    # A fresh copy time can incorrectly mark changed files clean.
+                    if destination == "index":
+                        os.utime(target, ns=(index_time, index_time))
+                isolated = GitRepository(
+                    self._git_executable, self._timeout_seconds, self._max_output_bytes
+                )
+                isolated._git_directory = git_dir
+                isolated._comparison_settings = tuple(settings)
+                yield isolated
+        except OSError as exc:
+            raise GitCommandError("Could not create the isolated Git metadata snapshot.") from exc
+
     def _run_git_result(
         self, arguments: Sequence[str], *, cwd: Path
     ) -> subprocess.CompletedProcess[str]:
@@ -475,36 +704,56 @@ class GitRepository:
             "core.untrackedCache=false",
             "-c",
             "diff.external=",
-            "-C",
-            str(cwd),
-            *arguments,
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "-c",
+            "core.hooksPath=" + os.devnull,
         ]
-        environment = os.environ.copy()
+        if self._git_directory is not None:
+            git_dir = self._git_directory
+            command.extend(
+                [
+                    "--git-dir",
+                    str(git_dir),
+                    "--work-tree",
+                    str(cwd),
+                    "-c",
+                    f"core.attributesFile={git_dir / 'empty'}",
+                    "-c",
+                    f"core.excludesFile={git_dir / 'empty'}",
+                ]
+            )
+            for setting in self._comparison_settings:
+                command.extend(("-c", setting))
+        command.extend(
+            [
+                "-C",
+                str(cwd),
+                *arguments,
+            ]
+        )
+        # Git environment variables can redirect configuration, objects, or the index.
+        environment = {
+            key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")
+        }
         environment.update(
             {
                 "GIT_OPTIONAL_LOCKS": "0",
                 "GIT_PAGER": "cat",
                 "GIT_TERMINAL_PROMPT": "0",
+                "GIT_NO_LAZY_FETCH": "1",
+                "GIT_ALLOW_PROTOCOL": "",
+                "GIT_NO_REPLACE_OBJECTS": "1",
+                "GIT_ATTR_NOSYSTEM": "1" if self._git_directory else "0",
                 "PAGER": "cat",
                 "GIT_EXTERNAL_DIFF": "",
             }
         )
-        ignored_variables = {
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_CEILING_DIRECTORIES",
-            "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-            "GIT_NAMESPACE",
-            "GIT_PREFIX",
-        }
-        for variable in tuple(environment):
-            if variable in ignored_variables or variable.startswith("GIT_TRACE"):
-                environment.pop(variable, None)
-
+        if self._git_directory is not None:
+            empty = str(self._git_directory / "empty")
+            environment.update(
+                {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_SYSTEM": empty, "GIT_CONFIG_GLOBAL": empty}
+            )
         return self._run_process(command, cwd=cwd, environment=environment)
 
     def _run_process(

@@ -221,7 +221,7 @@ def test_path_traversal_and_absolute_issue_references_are_rejected() -> None:
     )
 
     assert not [item for item in report.findings if item.category == "expected_path_missing"]
-    assert sum("Unsafe" in warning for warning in report.warnings) == 4
+    assert sum("Unsafe" in warning for warning in report.warnings) == 1
 
 
 def test_unsafe_diff_paths_are_ignored_for_keyword_matching() -> None:
@@ -277,7 +277,8 @@ def test_incomplete_ambiguous_issue_is_reported_as_warning() -> None:
     )
 
     assert any("no unambiguous" in warning for warning in report.warnings)
-    assert any("duplicate expected fields" in warning for warning in report.warnings)
+    assert any("Duplicate issue sections" in warning for warning in report.warnings)
+    assert not any("duplicate expected fields" in warning for warning in report.warnings)
 
 
 def test_optional_requirement_field_none_does_not_raise() -> None:

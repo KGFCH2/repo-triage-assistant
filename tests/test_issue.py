@@ -16,6 +16,21 @@ from repo_triage.analysis.issue import (
 from repo_triage.domain.models import IssueDescription
 
 
+@pytest.mark.parametrize(
+    "path", ["/home/private/secret.py", r"C:\Users\private\secret.py", r"\\server\share\secret.py"]
+)
+def test_recognized_problem_redacts_local_paths(path: str) -> None:
+    body = f"## Problem statement\nCheck src/cache.py before reading {path} today.\nLocation:{path}"
+    parsed = understand_issue(IssueDescription(body=body))
+    assert parsed.original.body == body
+    assert parsed.problem_statement == (
+        "Check src/cache.py before reading [absolute path omitted] today.\n"
+        "Location:[absolute path omitted]"
+    )
+    assert parsed.potentially_affected_files == ("src/cache.py",)
+    assert "secret" not in parsed.relevant_keywords
+
+
 def test_understands_a_complete_issue_and_preserves_original_text() -> None:
     description = IssueDescription(
         title=(

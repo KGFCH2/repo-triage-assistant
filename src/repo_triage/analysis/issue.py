@@ -27,6 +27,16 @@ _MODULE = re.compile(r"(?<![\w/])(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*")
 _WORD = re.compile(r"[^\W_][\w-]{2,}", re.UNICODE)
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
+# Match the root before any relative-file search. Keep ordinary internal
+# separators (including those in names ending in "_") and HTTP URLs intact.
+_ABSOLUTE_PATH = re.compile(
+    r"(?<![\w./\\])(?P<emphasis>_{0,3})"
+    r"(?<!http:)(?<!https:)(?:[a-z]:|file:)?[\\/]+"
+    r"(?=[^\s\\/])[^\r\n]*?"
+    r"(?:\.[a-z0-9]{1,12}(?=[*_~]{0,3}[.,;:!?]?(?:[\s)\]}>\"'\x60]|$))"
+    r"|(?=[\r\n]|$|[)\]}>\"'\x60,;](?:\s|$)|[*~_]{1,3}(?:\s|$)))",
+    re.IGNORECASE,
+)
 _FILE_EXTENSIONS = frozenset(
     {
         "c",
@@ -229,9 +239,9 @@ def understand_issue(issue: IssueDescription) -> IssueUnderstanding:
             selected[field_name] = None
 
     problem_section = selected["problem_statement"]
-    problem = problem_section.content if problem_section is not None else None
+    problem = redact_absolute_paths(problem_section.content) if problem_section else None
     if problem_section is None and preamble:
-        problem = "\n".join(preamble).strip()
+        problem = redact_absolute_paths("\n".join(preamble).strip())
         warnings.append(
             IssueWarning(
                 "unlabeled_content",
@@ -276,7 +286,9 @@ def understand_issue(issue: IssueDescription) -> IssueUnderstanding:
                 "the original title is preserved.",
             )
         )
-    reference_text = "\n".join(part for part in (safe_title, normalized) if part)
+    reference_text = redact_absolute_paths(
+        "\n".join(part for part in (safe_title, normalized) if part)
+    )
     files, file_limit_hit = _affected_files(reference_text)
     modules, module_limit_hit = _affected_modules(reference_text, files)
     if file_limit_hit or module_limit_hit:
@@ -342,8 +354,7 @@ def _parse_sections(
                 warnings.append(
                     IssueWarning(
                         "unrecognized_section",
-                        f"Unrecognized heading {heading_match.group(1).strip()!r} was not "
-                        "assigned to an issue field.",
+                        "An unrecognized heading was not assigned to an issue field.",
                         number,
                     )
                 )
@@ -373,6 +384,34 @@ def _canonical_field(value: str) -> str | None:
     return _FIELD_ALIASES.get(normalized)
 
 
+def shareable_issue_warning(warning: IssueWarning) -> str:
+    """Describe a warning without copying potentially private source text."""
+    messages = {
+        "duplicate_section": "Duplicate issue sections were left unset.",
+        "extraction_limit": "Some issue references exceeded the extraction limit.",
+        "input_too_large": "Issue input exceeded a parsing limit.",
+        "malformed_section": "A malformed issue section could not be fully extracted.",
+        "missing_section": "An expected issue section was missing.",
+        "sanitized_input": "Unsupported issue characters were replaced for parsing.",
+        "unrecognized_section": "An unrecognized issue heading was ignored.",
+        "unlabeled_content": "Unlabelled introductory issue text was found.",
+    }
+    message = messages.get(warning.code, "An issue parsing limitation was reported.")
+    if warning.code in {"duplicate_section", "missing_section", "malformed_section"}:
+        normalized = warning.message.casefold().replace("_", " ")
+        for field_name in (
+            "problem statement",
+            "expected behavior",
+            "actual behavior",
+            "reproduction steps",
+            "acceptance criteria",
+        ):
+            if field_name in normalized:
+                message += f" Field: {field_name}."
+                break
+    return f"{message} (line {warning.line_number})" if warning.line_number else message
+
+
 def _label_field(line: str) -> tuple[str | None, str]:
     if ":" not in line:
         return None, ""
@@ -387,7 +426,7 @@ def _section_text(section: _IssueSection | None) -> str | None:
     content = section.content
     if not content:
         return None
-    return content
+    return redact_absolute_paths(content)
 
 
 def _section_list(
@@ -432,11 +471,16 @@ def _section_list(
                 section.line_number,
             )
         )
-    return tuple(items)
+    return tuple(redact_absolute_paths(item) for item in items)
+
+
+def redact_absolute_paths(text: str) -> str:
+    """Redact through a filename or closing delimiter, conservatively to EOL otherwise."""
+    return _ABSOLUTE_PATH.sub(r"\g<emphasis>[absolute path omitted]", text)
 
 
 def _affected_files(text: str) -> tuple[tuple[str, ...], bool]:
-    without_urls = _URL.sub("", text)
+    without_urls = _URL.sub("", redact_absolute_paths(text))
     candidates = {
         path
         for path in _FILE_PATH.findall(_CODE_SPAN.sub(" ", without_urls))

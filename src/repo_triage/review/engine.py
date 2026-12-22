@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from repo_triage.domain.models import DiffResult
 from repo_triage.guidance.models import GuidanceSection
 from repo_triage.review.models import ReviewFinding, ReviewReport
+from repo_triage.review.provenance import diff_fingerprint
 from repo_triage.review.rules import (
     check_conflict_markers,
     check_large_diff,
@@ -39,4 +40,5 @@ def analyze_diff(
         repository_root=diff.repository_root,
         findings=sort_findings(findings),
         warnings=tuple(sorted(set(warnings))),
+        diff_fingerprint=diff_fingerprint(diff),
     )
