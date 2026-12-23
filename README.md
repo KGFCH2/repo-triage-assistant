@@ -10,7 +10,48 @@ Use Python 3.11+ and Git on PATH. From this checkout, activate a virtual environ
 python -m pip install -e ".[dev]"
 ```
 
-## Usage
+## Optional web demo
+
+The static browser interface posts a patch and optional issue text to FastAPI. It uses the same Python parser, review rules, issue parser, alignment and PR renderers as the CLI. It does not clone repositories, query GitHub, access SQLite or run tests for visitors. Use the CLI for repository inspection, Git selection and indexed guidance.
+
+### Run locally
+
+From the checkout with Python 3.11+ and a virtual environment active, start the API in one terminal.
+
+```sh
+python -m pip install ".[dev,web,web-test]"
+python -m uvicorn repo_triage.web:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+In another terminal at the project root, serve only the static frontend.
+
+```sh
+python -m http.server 5173 --bind 127.0.0.1 --directory frontend
+```
+
+Open http://127.0.0.1:5173 and choose **Load sample**, then **Analyze diff**. The sample fills the inputs and uses the real service. Alternatively, export a tracked diff in a repository with a commit using `git diff --no-ext-diff --no-textconv --output=changes.diff HEAD`. Drop the file in the workspace and optionally add a problem statement, expected behavior and acceptance criteria. Use the four result views and download the PR draft as Markdown or JSON v1. Editing the inputs clears the previous result.
+
+### API
+
+- `GET /health` returns service status and package version.
+- `GET /docs` and `GET /openapi.json` expose the interactive documentation and API schema.
+- `POST /api/analyze` accepts multipart fields `diff` (required file) and `issue` (optional text). The response includes `review`, `issue`, `alignment`, `warnings`, `markdown` and `draft`. Without issue text, issue and alignment are null.
+
+```sh
+curl -F "diff=@changes.diff" -F "issue=Problem: Cache entries expire late" http://127.0.0.1:8000/api/analyze
+```
+
+Use UTF-8 Git unified patches with standard a/ and b/ headers. The demo accepts .diff and .patch files up to 512 KiB, 100 files and 12,000 lines. The full multipart request is capped at 576 KiB. Issues may contain up to 10,000 characters and 100 acceptance criteria. Split changes that exceed 500 review findings. Binary patches, combined merge diffs, mode-only changes, email envelopes and empty diffs are unsupported. File metadata is unverified. Missing repository context limits rename detection and test suggestions. The demo renders the Markdown source as text.
+
+### Privacy and deployment
+
+Uploads are sent to the configured server when you analyze. Use only material you have permission to share. Remove secrets first. The application bounds the incoming body before form parsing, keeps small uploads in memory, closes upload handles after requests and does not save submissions or return raw patch lines. Extracted issue text, filenames and findings can still contain sensitive information. Infrastructure logs and browser downloads are separate from application storage. Keep access logs and request-body capture disabled. Restrict traffic and configure rate limits before exposing the unauthenticated demo publicly. CORS limits browser access only.
+
+1. On Render, use the root `render.yaml` blueprint with a Python 3.11+ runtime. Set `FRONTEND_ORIGIN` to the exact HTTPS frontend origin without a path or trailing slash. Use the final Vercel domain once assigned. Render supplies `PORT`. Verify `/health` before testing uploads.
+2. On Vercel, select `frontend` as the root directory. Set the public build variable `API_ORIGIN` to the Render HTTPS origin without a trailing slash. `vercel.json` builds with Node via `node build.mjs` and serves `dist`. Rebuild after changing the API address. No client secrets are required.
+3. Ensure the frontend URL matches Render's allowed origin, restart the API if changed, and test the sample, errors and both downloads. Preview domains need a matching backend configuration. Locally the HTML uses http://127.0.0.1:8000 and the API allows http://127.0.0.1:5173.
+
+## CLI usage
 
 ```sh
 repo-triage --help
@@ -80,6 +121,12 @@ python -m ruff check . --no-cache
 python -m ruff format --check . --no-cache
 git diff --check
 ```
+
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) is configured for pushes to `main` and pull requests targeting `main`. The Ubuntu job uses Python 3.11, installs `python -m pip install ".[dev,web,web-test]"`, then runs pytest, Ruff lint and Ruff formatting checks. It has read-only repository access and does not publish packages or create releases. Install these extras locally for web tests. CLI-only development environments can skip the optional web module.
+
+Use the verification commands above to reproduce the checks locally. Check the **Actions** tab for the hosted result on a specific commit.
 
 ## Git diff extraction
 

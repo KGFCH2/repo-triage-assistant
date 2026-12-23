@@ -1,5 +1,13 @@
 # Architecture Proposal
 
+## Optional web demo boundary
+
+The static browser client sends multipart fields `diff` and `issue` to the FastAPI adapter. The adapter accepts a bounded UTF-8 Git patch, validates its envelope and relative paths, and calls `git.diff.parse_unified_diff` without Git name-status metadata. Its ChangedFile, DiffHunk and DiffLine values populate a DiffResult with a synthetic repository label. No lookup uses that label.
+
+The adapter calls `review.engine.analyze_diff`, `analysis.issue.understand_issue` on IssueDescription, `match_issue_to_diff` on IssueUnderstanding and `generate_pr_draft` with the matching ReviewReport. The existing Markdown and schema-v1 JSON renderers serialize the draft. The API projects selected fields, omitting the original issue object and patch lines. The browser handles presentation and downloads only.
+
+Git discovery, staging, repository-specific indexing, filesystem reads of referenced paths, SQLite and test execution are unavailable to uploads. Header metadata is supplied by the visitor. A patch cannot establish repository identity, completeness, requirement satisfaction or passing tests.
+
 ## Design principles
 
 - Local repository and SQLite are the default sources of truth; core commands need no network.

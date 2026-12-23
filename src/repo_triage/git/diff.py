@@ -94,6 +94,7 @@ def parse_unified_diff(
     diff_text: str,
     *,
     file_metadata: Sequence[DiffFileMetadata] | None = None,
+    strict_headers: bool = False,
     max_bytes: int = 10 * 1024 * 1024,
     max_files: int = 500,
     max_lines: int = 200_000,
@@ -102,7 +103,8 @@ def parse_unified_diff(
 
     NUL-delimited name-status metadata should be provided for authoritative paths
     when parsing subprocess output. With no metadata, normal `---`/`+++` headers
-    are used to infer paths for fixtures and standalone parser use.
+    are used to infer paths for fixtures and standalone parser use. For uploads,
+    strict_headers reconciles standalone text headers and rejects extra records.
     """
     if max_bytes <= 0 or max_files <= 0 or max_lines <= 0:
         raise ValueError("Diff parser limits must be greater than zero")
@@ -125,8 +127,10 @@ def parse_unified_diff(
         elif line.strip():
             raise DiffParseError("Diff input does not start with a Git file header.")
 
+    if strict_headers and file_metadata is not None:
+        raise ValueError("Strict headers require standalone input.")
     if file_metadata is None:
-        metadata = tuple(_metadata_from_block(block) for block in blocks)
+        metadata = tuple(_metadata_from_block(block, strict_headers) for block in blocks)
     else:
         metadata = tuple(file_metadata)
         if len(metadata) != len(blocks):
@@ -134,7 +138,17 @@ def parse_unified_diff(
 
     parsed: list[ChangedFile] = []
     for block, file_info in zip(blocks, metadata, strict=True):
-        hunks, is_binary = _parse_file_block(block)
+        hunks, is_binary = _parse_file_block(block, strict_headers)
+        if strict_headers:
+            if not hunks and not (
+                file_info.change_type == "renamed" and block[-1].startswith("rename to ")
+            ):
+                raise DiffParseError("Expected text hunks or a complete rename.")
+            for hunk in hunks:
+                if (file_info.old_path is None and hunk.old_count) or (
+                    file_info.new_path is None and hunk.new_count
+                ):
+                    raise DiffParseError("Hunk conflicts with /dev/null.")
         parsed.append(
             ChangedFile(
                 old_path=file_info.old_path,
@@ -197,7 +211,7 @@ def make_untracked_file(
     )
 
 
-def _parse_file_block(block: list[str]) -> tuple[list[DiffHunk], bool]:
+def _parse_file_block(block: list[str], strict: bool) -> tuple[list[DiffHunk], bool]:
     hunks: list[DiffHunk] = []
     is_binary = False
     has_old_file_header = False
@@ -205,6 +219,8 @@ def _parse_file_block(block: list[str]) -> tuple[list[DiffHunk], bool]:
     index = 1
     while index < len(block):
         line = block[index]
+        if strict and hunks and not line.startswith("@@"):
+            raise DiffParseError("Unexpected record after a hunk.")
         if line.startswith("Binary files "):
             if not _BINARY_FILES_MARKER.fullmatch(line):
                 raise DiffParseError("Malformed Git binary file marker.")
@@ -224,7 +240,7 @@ def _parse_file_block(block: list[str]) -> tuple[list[DiffHunk], bool]:
             match = _HUNK_HEADER.match(line)
             if match is None:
                 raise DiffParseError(f"Malformed unified hunk header: {line!r}")
-            hunk, index = _parse_hunk(block, index, match)
+            hunk, index = _parse_hunk(block, index, match, strict)
             hunks.append(hunk)
             continue
         if line.startswith(("--- ", "+++ ")):
@@ -234,7 +250,7 @@ def _parse_file_block(block: list[str]) -> tuple[list[DiffHunk], bool]:
             continue
         if line.startswith(("+", "-", " ")):
             raise DiffParseError(f"Unexpected diff line outside a hunk: {line[:80]!r}")
-        if line.startswith("\\ No newline at end of file"):
+        if line == "\\ No newline at end of file":
             index += 1
             continue
         index += 1
@@ -281,7 +297,9 @@ def _binary_line_payload_length(line: str) -> int:
     return ord(prefix) - ord("a") + 27
 
 
-def _parse_hunk(block: list[str], index: int, header: re.Match[str]) -> tuple[DiffHunk, int]:
+def _parse_hunk(
+    block: list[str], index: int, header: re.Match[str], strict: bool
+) -> tuple[DiffHunk, int]:
     old_start = int(header.group("old_start"))
     old_count = int(header.group("old_count") or "1")
     new_start = int(header.group("new_start"))
@@ -300,6 +318,10 @@ def _parse_hunk(block: list[str], index: int, header: re.Match[str]) -> tuple[Di
         if line.startswith("@@") or line.startswith("diff --git "):
             raise DiffParseError("Truncated unified diff hunk before its declared line counts.")
         if line.startswith("\\ No newline at end of file"):
+            if strict and (
+                line != "\\ No newline at end of file" or not lines or block[index - 1] == line
+            ):
+                raise DiffParseError("Misplaced newline marker.")
             index += 1
             continue
         if not line:
@@ -331,24 +353,56 @@ def _parse_hunk(block: list[str], index: int, header: re.Match[str]) -> tuple[Di
         index += 1
 
     while index < len(block) and block[index].startswith("\\ No newline at end of file"):
+        if strict and (
+            not lines
+            or block[index] != "\\ No newline at end of file"
+            or block[index - 1] == block[index]
+        ):
+            raise DiffParseError("Misplaced newline marker.")
         index += 1
     return DiffHunk(old_start, old_count, new_start, new_count, tuple(lines)), index
 
 
-def _metadata_from_block(block: list[str]) -> DiffFileMetadata:
+def _metadata_from_block(block: list[str], strict: bool) -> DiffFileMetadata:
     rename_from: str | None = None
     rename_to: str | None = None
     old_header: str | None = None
     new_header: str | None = None
+    mode = None
     for line in block[1:]:
+        if line.startswith(("@@", "GIT binary patch", "Binary files ")):
+            break  # Source lines inside a hunk can look like --- and +++ headers.
+        if strict and (
+            new_header is not None or (old_header is not None and not line.startswith("+++ "))
+        ):
+            raise DiffParseError("Unexpected record in unified headers.")
         if line.startswith("rename from "):
+            if strict and rename_from is not None:
+                raise DiffParseError("Duplicate rename source.")
             rename_from = _unquote_git_path(line[len("rename from ") :])
         elif line.startswith("rename to "):
+            if strict and (rename_from is None or rename_to is not None):
+                raise DiffParseError("Invalid rename destination.")
             rename_to = _unquote_git_path(line[len("rename to ") :])
         elif line.startswith("--- "):
-            old_header = line[4:]
+            # Git terminates space-containing paths with a TAB outside any quotes.
+            old_header = line[4:].removesuffix("\t")
         elif line.startswith("+++ "):
-            new_header = line[4:]
+            if strict and old_header is None:
+                raise DiffParseError("Missing old file header.")
+            new_header = line[4:].removesuffix("\t")
+        elif strict and re.fullmatch(r"(new|deleted) file mode [0-7]{6}", line):
+            if mode is not None:
+                raise DiffParseError("Conflicting file modes.")
+            mode = "added" if line.startswith("new") else "deleted"
+        elif strict and not re.fullmatch(
+            r"index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]{6})?|(?:old|new) mode [0-7]{6}"
+            r"|(?:dis)?similarity index (?:100|[0-9]{1,2})%",
+            line,
+        ):
+            raise DiffParseError("Unsupported Git metadata.")
+    if strict:
+        return _checked_metadata(block[0], old_header, new_header, rename_from, rename_to, mode)
     if rename_from is not None or rename_to is not None:
         if rename_from is None or rename_to is None:
             raise DiffParseError("Rename metadata is missing its old or new path.")
@@ -369,6 +423,68 @@ def _metadata_from_block(block: list[str]) -> DiffFileMetadata:
     else:
         change_type = "modified"
     return DiffFileMetadata(old_path, new_path, change_type)
+
+
+def _checked_metadata(
+    header: str,
+    old: str | None,
+    new: str | None,
+    source: str | None,
+    destination: str | None,
+    mode: str | None,
+) -> DiffFileMetadata:
+    """Reconcile each path declaration before trusting an uploaded patch."""
+    if old is None and new is None:
+        if not source or not destination:
+            raise DiffParseError("Missing file headers.")
+        before, after = source, destination
+    else:
+        left, right = _unquote_git_path(old or ""), _unquote_git_path(new or "")
+        if (left != "/dev/null" and not left.startswith("a/")) or (
+            right != "/dev/null" and not right.startswith("b/")
+        ):
+            raise DiffParseError("Invalid unified path prefix.")
+        before = None if left == "/dev/null" else left[2:]
+        after = None if right == "/dev/null" else right[2:]
+    if not (before or after) or before == "" or after == "":
+        raise DiffParseError("Missing file identity.")
+    kind: DiffChangeType = "modified"
+    if source is not None or destination is not None:
+        if (
+            not source
+            or not destination
+            or (source, destination) != (before, after)
+            or source == destination
+        ):
+            raise DiffParseError("Inconsistent rename metadata.")
+        kind = "renamed"
+    elif before is None:
+        kind = "added"
+    elif after is None:
+        kind = "deleted"
+    elif before != after:
+        kind = "renamed"
+    if mode and mode != kind:
+        raise DiffParseError("Inconsistent file mode.")
+
+    # Use known path lengths instead of splitting on spaces or an embedded ' b/'.
+    remaining = header.removeprefix("diff --git ")
+    for expected, separator in (
+        ("a/" + (before or after or ""), " "),
+        ("b/" + (after or before or ""), ""),
+    ):
+        if remaining.startswith('"'):
+            token, end = _read_git_path_token(remaining, 0)
+            actual = _unquote_git_path(token)
+        else:
+            end = len(expected)
+            actual = remaining[:end]
+        if actual != expected or not remaining.startswith(separator, end):
+            raise DiffParseError("Conflicting Git file identities.")
+        remaining = remaining[end + len(separator) :]
+    if remaining:
+        raise DiffParseError("Unexpected Git path suffix.")
+    return DiffFileMetadata(before, after, kind)
 
 
 def _metadata_from_git_header(header: str) -> DiffFileMetadata:
