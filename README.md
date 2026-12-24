@@ -195,7 +195,7 @@ python -m ruff format --check . --no-cache
 git diff --check
 ```
 
-[CI](.github/workflows/ci.yml) runs on pushes and pull requests to `main` using Python 3.11 on Ubuntu with `.[dev,web,web-test]`. See `CODEX_EVIDENCE.md`, `UI_TRANSFORMATION_REPORT.md`, and `FINAL_CHALLENGE_READINESS_REPORT.md` for detailed verification records.
+[CI](.github/workflows/ci.yml) runs on pushes and pull requests to `main` using Python 3.11 on Ubuntu with `.[dev,web,web-test]`. See `CODEX_EVIDENCE.md`, `docs/reports/UI_TRANSFORMATION_REPORT.md`, and `docs/reports/FINAL_CHALLENGE_READINESS_REPORT.md` for detailed verification records.
 
 ## License
 
