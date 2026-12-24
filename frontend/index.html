@@ -144,11 +144,14 @@
       <div class="command"><code>repo-triage <em>pr draft .</em></code><button aria-label="Copy repo-triage pr draft ."><svg aria-hidden="true"><use href="assets/icons.svg#copy"/></svg></button></div>
     </div>
   </section>
-  <section class="wrap section reveal" id="privacy">
-    <div class="kicker" id="about">Architecture &amp; privacy</div><h2>Where your patch goes.</h2>
-    <div class="route"><svg aria-hidden="true"><use href="assets/icons.svg#panels-top-left"/></svg> Vercel frontend <svg aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg> <svg aria-hidden="true"><use href="assets/icons.svg#network"/></svg> FastAPI on Render <svg aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg> <svg aria-hidden="true"><use href="assets/icons.svg#layers"/></svg> Python engine</div>
-    <p>The API validates patch paths and sizes, processes the upload temporarily and returns sanitized errors. It does not execute your code, clone your repository or keep an upload history. Server operators may retain infrastructure logs.</p>
-    <p>Use non-confidential examples only. Limit patches to 100 files and 12,000 lines. Uploaded changes cannot establish test results or prove that an issue is resolved.</p>
+  <section class="wrap section split reveal" id="privacy">
+    <div>
+      <div class="kicker" id="about">Architecture &amp; privacy</div><h2>Where your patch goes.</h2>
+      <div class="route"><svg aria-hidden="true"><use href="assets/icons.svg#panels-top-left"/></svg> Vercel frontend <svg aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg> <svg aria-hidden="true"><use href="assets/icons.svg#network"/></svg> FastAPI on Render <svg aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg> <svg aria-hidden="true"><use href="assets/icons.svg#layers"/></svg> Python engine</div>
+      <p>The API validates patch paths and sizes, processes the upload temporarily and returns sanitized errors. It does not execute your code, clone your repository or keep an upload history. Server operators may retain infrastructure logs.</p>
+      <p>Use non-confidential examples only. Limit patches to 100 files and 12,000 lines. Uploaded changes cannot establish test results or prove that an issue is resolved.</p>
+    </div>
+    <img class="pipeline" src="assets/architecture.svg" alt="Isometric illustration of a translucent violet and cyan shield processing code streams through floating layers" width="640" height="460">
   </section>
 </main>
 <footer><div class="wrap">
