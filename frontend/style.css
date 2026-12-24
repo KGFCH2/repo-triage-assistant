@@ -190,6 +190,7 @@ pre{padding:16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-h
 .command:last-child code:after{margin-left:6px}
 .route{flex-wrap:wrap;gap:16px;margin-bottom:25px}
 .route svg:nth-child(even){color:var(--muted)}
+.pipeline{width:100%;height:auto;display:block;pointer-events:none}
 footer{border-top:1px solid var(--edge);margin-top:80px;padding:40px 0}
 footer .wrap{gap:20px;flex-wrap:wrap;font-size:13px}
 footer strong{font-size:16px}
@@ -224,7 +225,7 @@ footer .wrap div{margin-right:auto}
   .brand img{animation:rise .65s var(--ease)}
 }
 @media(min-width:761px){
-  .float,.art,.upload{animation:float 5s ease-in-out infinite alternate}
+  .float,.art,.upload,.pipeline{animation:float 5s ease-in-out infinite alternate}
   .two{animation-delay:-3s}
   .art{animation-duration:8s;animation-direction:alternate-reverse}
   #start{translate:var(--dx,0) var(--dy,0);transition:translate .2s,box-shadow .2s,transform .2s}
