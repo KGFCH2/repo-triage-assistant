@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 540" fill="none">
+ <defs>
+  <linearGradient id="ice" x2=".94" y2=".25">
+   <stop stop-color="#4b34ac"/><stop offset=".47" stop-color="#86a9ff"/><stop offset=".5" stop-color="#e0ffff"/><stop offset=".53" stop-color="#3284a7"/><stop offset="1" stop-color="#65faff"/>
+  </linearGradient>
+  <linearGradient id="light" x2=".98" y2=".12">
+   <stop stop-color="#b296ff"/><stop offset=".23" stop-color="#633acf"/><stop offset=".49" stop-color="#dac4ff"/><stop offset=".52" stop-color="#9463fa"/><stop offset=".88" stop-color="#5840b0"/><stop offset="1" stop-color="#a0eaff"/>
+  </linearGradient>
+  <linearGradient id="edge">
+   <stop stop-color="#312363"/><stop offset=".12" stop-color="#5436bf"/><stop offset=".45" stop-color="#37236b"/><stop offset=".5" stop-color="#9065eb"/><stop offset=".55" stop-color="#291960"/><stop offset="1" stop-color="#101940"/>
+  </linearGradient>
+  <linearGradient id="face" x2=".82" y2="1">
+   <stop stop-color="#ad8cff"/><stop offset=".32" stop-color="#5933b1"/><stop offset=".67" stop-color="#251358"/><stop offset="1" stop-color="#7351cd"/>
+  </linearGradient>
+  <radialGradient id="energy"><stop stop-color="#a575ff"/><stop offset=".53" stop-color="#6530d8"/><stop offset="1" stop-color="#10112d"/></radialGradient>
+  <radialGradient id="base"><stop stop-color="#88ffff"/><stop offset=".53" stop-color="#076291"/><stop offset="1" stop-color="#0c1833"/></radialGradient>
+  <pattern id="mesh" width="40" height="22" patternUnits="userSpaceOnUse"><path d="M0 0 40 22M0 22 40 0" stroke="#a8caff" stroke-width=".6"/></pattern>
+  <pattern id="ticks" width="8" height="10" patternUnits="userSpaceOnUse"><path d="M0 0V10" stroke="white" stroke-width="2"/></pattern>
+  <filter id="blur" x="-90%" y="-90%" width="280%" height="280%"><feGaussianBlur stdDeviation="12"/></filter>
+  <filter id="shine" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="3"/></filter>
+  <path id="plate" d="M-174 -10 -20 -96Q0 -107 20 -96L174 -10Q192 0 174 10L20 96Q0 107 -20 96L-174 10Q-192 0 -174 -10Z"/>
+  <path id="side" d="M-183 0V17Q-183 22 -174 27L-20 113Q0 124 20 113L174 27Q183 22 183 17V0L0 90Z"/>
+  <g id="board">
+   <use href="#side" fill="url(#edge)" stroke="currentColor"/>
+   <use href="#side" fill="url(#ticks)" opacity=".22"/>
+   <use href="#plate" transform="translate(0 17)" stroke="currentColor" stroke-width="2"/>
+   <use href="#plate" transform="translate(0 14)" stroke="currentColor" stroke-width="4" filter="url(#shine)"/>
+   <use href="#plate" fill="inherit" stroke="currentColor" stroke-width="2"/>
+   <use href="#plate" fill="url(#mesh)" opacity=".22"/>
+   <use href="#plate" transform="scale(.92)" fill="none" stroke="currentColor" opacity=".6"/>
+  </g>
+  <g id="tracks" stroke-linejoin="round">
+   <path d="M-20 328H78L180 271H282M54 390H116L251 315H300M4 183H76L208 257M-15 207H90L219 279M50 445L185 370H239L299 337M110 478L274 387V345M2 120L190 225V254M12 355H86L200 291"/>
+   <path d="M35 282H120L150 265H209M76 155L243 248M62 407H112L198 359H255L310 328M164 130V185L277 248M100 243H72L22 215"/>
+   <g fill="currentColor"><circle cx="76" cy="155" r="3"/><circle cx="112" cy="407" r="3"/><circle cx="35" cy="282" r="3"/><circle cx="164" cy="130" r="3"/><circle cx="110" cy="478" r="3"/></g>
+  </g>
+  <g id="branch" stroke="white" stroke-width="12" stroke-linecap="round">
+   <path d="M-47 -41V43M-47 41C-47 -7 49 24 49 -37"/>
+   <circle cx="-47" cy="-58" r="16"/><circle cx="-47" cy="59" r="16"/><circle cx="49" cy="-53" r="16"/>
+  </g>
+ </defs>
+ <path d="M0 65H720V535H0Z" fill="url(#mesh)" opacity=".09"/>
+ <g color="#9963fc" stroke="currentColor"><use href="#tracks" opacity=".45"/><use href="#tracks" stroke-dasharray="10 160" stroke-width="2" opacity=".9"/></g>
+ <g color="#23dffa" stroke="currentColor" transform="translate(720 0) scale(-1 1)"><use href="#tracks" opacity=".4"/><use href="#tracks" stroke-dasharray="12 186" stroke-width="2"/></g>
+ <g stroke="#b9a9ff" stroke-dasharray="4 6" opacity=".55"><path d="M177 124V350M543 110V350M360 26V443M210 177V348M510 177V348"/></g>
+ <g transform="translate(360 326)">
+  <use href="#plate" fill="#19bde8" opacity=".52" transform="translate(0 22)" filter="url(#blur)"/>
+  <use href="#board" color="#3be2ff" fill="url(#base)"/>
+  <use href="#plate" stroke="url(#ice)" stroke-width="3"/>
+  <use href="#plate" stroke="#91efff" transform="scale(.8)" stroke-width="3" filter="url(#shine)"/>
+ </g>
+ <g transform="translate(360 255)">
+  <use href="#plate" fill="#526bff" filter="url(#blur)" opacity=".8" transform="translate(0 24)"/>
+  <use href="#board" color="#8f78ff" fill="url(#energy)"/>
+  <use href="#plate" stroke="url(#light)" stroke-width="3"/>
+  <use href="#plate" stroke="#dbbaff" stroke-width="3" transform="scale(.8)" filter="url(#shine)"/>
+ </g>
+ <g transform="translate(360 180)">
+  <use href="#plate" fill="#8c4bff" filter="url(#blur)" transform="translate(0 27)"/>
+  <use href="#board" color="#b596ff" fill="url(#face)"/>
+  <use href="#plate" stroke="#c49fff" stroke-width="5" filter="url(#shine)"/>
+  <use href="#plate" stroke="#e2d6ff" stroke-width="2"/>
+  <g transform="matrix(.82 .46 -.82 .46 0 0)">
+   <use href="#branch" filter="url(#shine)" opacity=".85"/><use href="#branch"/>
+  </g>
+ </g>
+ <g fill="#e2cdff"><circle cx="177" cy="124" r="3"/><circle cx="543" cy="110" r="3"/><circle cx="360" cy="26" r="3"/><circle cx="111" cy="330" r="2"/><circle cx="454" cy="76" r="2"/><circle cx="557" cy="334" r="2"/></g>
+</svg>
