@@ -93,7 +93,7 @@ This is a deterministic local-first tool and does not claim absolute security.
 
 ## 8. UI Transformation
 
-Documented in [UI_TRANSFORMATION_REPORT.md](file:///d:/Projects/repo-triage-assistant/UI_TRANSFORMATION_REPORT.md):
+Documented in [UI_TRANSFORMATION_REPORT.md](UI_TRANSFORMATION_REPORT.md):
 
 - **Design system & assets:** Custom dark theme (`style.css`), local Inter and JetBrains Mono variable fonts, custom SVG artwork (`mark.svg`, `engine.svg`), and local Lucide SVG sprite (`icons.svg`). No CDN, runtime framework, or analytics.
 - **Icons:** All navigation, workspace, result tabs (`Overview`, `Review`, `Issue`, `Alignment`, `PR draft`, `JSON`), `Warnings and limitations`, and footer links include matching Lucide icons.
