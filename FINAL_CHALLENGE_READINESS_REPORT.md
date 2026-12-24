@@ -11,7 +11,7 @@ The main outstanding issue is reproducibility of the hosting configuration. The 
 ## Repository status
 
 | Check | Status | Evidence |
-|---|---|---|
+| --- | --- | --- |
 | Public access and branch | PASS | Anonymous repository GET returned 200. Local main, origin/main and a live git ls-remote query for refs/heads/main all returned [a151cb306c871340476452048e80f638baab66d3](https://github.com/KGFCH2/repo-triage-assistant/commit/a151cb306c871340476452048e80f638baab66d3). |
 | All local changes published | FAIL | Before the report, the only difference was one unstaged line, `plan: free` in render.yaml. The published Blueprint omits it. No staged changes. This report is a new local file. |
 | License and documentation | PASS | LICENSE includes the MIT terms and “Copyright (c) 2026 Babin Bid”. README.md, AGENTS.md, ARCHITECTURE.md, PLAN.md and CODEX_EVIDENCE.md are tracked. |
@@ -22,13 +22,13 @@ The main outstanding issue is reproducibility of the hosting configuration. The 
 Anonymous HTTPS requests were made without deployment credentials.
 
 | Check | Status | Observed result |
-|---|---|---|
+| --- | --- | --- |
 | [Health](https://repo-triage-assistant-api.onrender.com/health) | PASS | HTTP 200 JSON with status ok and version 0.1.0. |
 | [Docs](https://repo-triage-assistant-api.onrender.com/docs) | PASS | HTTP 200 HTML containing Swagger UI bootstrap code. |
 | [OpenAPI](https://repo-triage-assistant-api.onrender.com/openapi.json) | PASS | HTTP 200 JSON for Repo Triage Assistant 0.1.0 with /health and /api/analyze. POST requires multipart/form-data. |
 | Vercel frontend | PASS | HTML, app.js and style.css returned 200 over HTTPS. Content matched the local sources after substituting the Render origin and normalizing line endings. No localhost or loopback references found in these assets. |
 | Browser security headers | PASS | Observed HSTS, nosniff, no-referrer and CSP on the frontend. CSP blocks framing and objects but permits connections to HTTPS origins generally. |
-| CORS | PASS | POST preflight from https://repo-triage-assistant.vercel.app returned 200 with that exact allowed origin. An unrelated origin received 400 without an allow-origin header. Actual POST responses included the correct origin and no-store. |
+| CORS | PASS | POST preflight from `https://repo-triage-assistant.vercel.app` returned 200 with that exact allowed origin. An unrelated origin received 400 without an allow-origin header. Actual POST responses included the correct origin and no-store. |
 | Hosting controls | NOT VERIFIED | No access to billing, runtime metrics, infrastructure logs, rate limits or provider deployment SHA. Successful public requests establish behavior at audit time. |
 
 ## End-to-end test results
@@ -38,7 +38,7 @@ Anonymous HTTPS requests were made without deployment credentials.
 **PASS — Custom uploads.** Sent synthetic multipart requests to the [hosted analysis endpoint](https://repo-triage-assistant-api.onrender.com/api/analyze) and the local FastAPI TestClient. The same local adapter invokes parse_unified_diff, analyze_diff, understand_issue, match_issue_to_diff and generate_pr_draft. Every response body matched exactly, including warnings and rendered outputs.
 
 | Input | HTTP | Result |
-|---|---|---|
+| --- | --- | --- |
 | challenge.diff changing timeout from 5 to 10 in src/upload.py, two trailing spaces, issue with problem, expected behavior and criteria | 200 | PASS — whitespace.trailing and tests.not_changed. Parsed problem retained “File upload fails in src/upload.py”. Alignment reported expected_path_missing and requirement_unverified. Markdown and JSON schema v1 were present. |
 | Same patch without trailing spaces | 200 | PASS — only tests.not_changed remained. The input change affected the real result. |
 | Plain text instead of a patch | 422 | PASS — controlled validation error. |
@@ -53,7 +53,7 @@ Anonymous HTTPS requests were made without deployment credentials.
 The workflow runs on pushes and pull requests targeting main with read-only contents permission, disabled checkout credential persistence and a 15-minute timeout. It installs dev, web and web-test extras. Browser checks and the frontend build are separate from hosted CI.
 
 | Local Windows check | Status | Result |
-|---|---|---|
+| --- | --- | --- |
 | `python -B -m pytest -q -rs --tb=short -p no:cacheprovider` | PASS | 260 passed, 0 failed, 2 skipped, 1 warning in 267.63 seconds. Native file and directory symlink tests at tests/test_guidance.py lines 121 and 138 skipped for WinError 1314. Local Starlette warned about the deprecated AnyIO BlockingPortal alias. |
 | `python -B -m ruff check . --no-cache` | PASS | All checks passed. |
 | `python -B -m ruff format --check . --no-cache` | PASS | 44 files already formatted. |
@@ -71,7 +71,7 @@ The workflow runs on pushes and pull requests targeting main with read-only cont
 ## Eight-stage challenge evidence
 
 | Stage | Status | Evidence |
-|---|---|---|
+| --- | --- | --- |
 | Understand | PASS | README and PLAN identify the contributor problem, offline constraints and limits of issue evidence. |
 | Plan | PASS | PLAN, ARCHITECTURE and AGENTS specify milestones, interfaces, storage and safety boundaries. |
 | Build | PASS | Shared Python engine, CLI, SQLite guidance, FastAPI adapter and static frontend. |
