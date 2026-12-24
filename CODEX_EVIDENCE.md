@@ -244,7 +244,7 @@ Record work performed on this project without inferring unavailable model metada
 - WEB-03. Changed only the diff --git identities to “other” while retaining src/cache.py unified headers, then separately appended unexpected text to a valid hunk. Both previously returned 200 and now return sanitized 422 responses. Uploads opt into strict header checks against decoded paths, rename pairs, file modes and /dev/null sides. Tests include consistent plain and edited renames, missing or contradictory headers, trailing records and newline markers. These checks establish internal consistency only.
 - Local Windows validation with pytest -q -rs --tb=short -p no:cacheprovider recorded 260 passed, zero failed, two native guidance symlink skips (WinError 1314), one Starlette/AnyIO deprecation warning in 308.90 seconds. The focused web suite passed all 34 cases including 21 additions. Ruff lint and format checks passed (44 files), as did git diff --check and a temporary frontend build using node build.mjs with an example HTTPS API origin. No hosted verification or deployment.
 
-## Entry template
+## Entry template (archive)
 
 ### Task 06.1 — Git diff extraction and parsing engine
 
@@ -413,7 +413,7 @@ Record work performed on this project without inferring unavailable model metada
 - **Git commit hash:** No commit
 - **Outcome:** Implemented and validated the deterministic issue-to-diff matching API. No Git staging, commit, or push was performed.
 
-## Entry template
+## Entry template (later entries)
 
 ### Phase 2.1 — Security remediation
 
@@ -426,7 +426,7 @@ Record work performed on this project without inferring unavailable model metada
 - **Limitations:** Global attributes and excludes and custom Git settings are omitted. Sparse worktrees are rejected. The live working tree and object database can change during inspection, and another process with access to the temporary directory could alter it. Redaction recognizes common absolute path forms; other sensitive issue text still requires review before sharing.
 - **Git commit:** None. No staging, commit or push performed.
 
-### Task <number> — <short name>
+### `Task <number> — <short name>`
 
 - **Lifecycle stage:**
 - **Task description:**
