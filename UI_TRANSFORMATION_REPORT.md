@@ -13,7 +13,7 @@ The original JavaScript contract is unchanged. The client sends a multipart diff
 ### Changed files
 
 | Path | Responsibility |
-|---|---|
+| --- | --- |
 | frontend/index.html | Semantic page, mobile navigation, workspace, results, features, workflow, command examples, architecture, privacy and footer |
 | frontend/style.css | Design tokens, layout, component and motion styles, responsive and reduced-motion rules |
 | frontend/app.js | Form lifecycle, file handling, request cancellation, optional title, keyboard interaction, output rendering and export |
@@ -43,7 +43,7 @@ No runtime packages, framework, CDN, analytics, external font requests or animat
 Headless Chrome and Playwright Core exercised local static assets against the real local Uvicorn service using synthetic patches. The temporary harness substituted loopback ports and allowed the test backend in its test-only CSP. No production configuration was edited. An initial intercepted-page harness encountered Chrome loopback restrictions. Serving the page directly from a loopback HTTP server resolved the test environment. The application did not bypass browser security.
 
 | Check | Evidence |
-|---|---|
+| --- | --- |
 | Responsive behavior | No document-width overflow on the hero or six result views at 320, 375, 390, 430, 768, 1024, 1280, 1440 and 1920 CSS pixels. A compressed mobile tab label was corrected by disabling flex shrink and retested. |
 | Input | File choice, replacement, preview, removal, drag-over and drop, sample, issue example, custom title and description, missing file, unsupported extension, oversized file, combined issue limit and reset passed. |
 | Request and feedback | Test harness held a request to observe disabled submit and indeterminate progress, then released it to the real endpoint. Malformed content produced expected HTTP 422 with a visible diagnostic. The only final console error was Chrome logging this intentional rejection. No uncaught page errors or missing asset requests observed. |
