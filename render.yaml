@@ -2,6 +2,7 @@ services:
   - type: web
     name: repo-triage-api
     runtime: python
+    plan: free
     autoDeploy: false
     buildCommand: python -m pip install ".[web]"
     startCommand: python -m uvicorn repo_triage.web:app --host 0.0.0.0 --port $PORT --limit-concurrency 16 --no-access-log
